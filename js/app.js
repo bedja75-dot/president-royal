@@ -1,18 +1,25 @@
-/* Président Royal — logique d'interface (web, mobile-first Safari iOS).
- * Aucune dépendance externe. Toute la sauvegarde reste dans localStorage (aucun réseau). */
+/* Président Royal — logique d'interface web 2.8.0 (code 26), mobile-first Safari iOS.
+ * Aucune dépendance externe. Toute la sauvegarde reste dans localStorage (aucun réseau).
+ * Apports du code 26 : fenêtre hors tour de 1,25 s (anneau + badge décomptant, pose hors tour joueur
+ * local et bots), fermeture du pli par le Président finisseur en Joker & Révolution, couronne
+ * « PRÉSIDENT COURONNÉ » (Classic et Joker), jingles et musique baroque synthétisés (js/audio.js). */
 (function () {
   'use strict';
   const E = window.PREngine;
   const $ = (id) => document.getElementById(id);
   const STORE_KEY = 'president-royal-web-v1';
+  const APP_VERSION = '2.8.0';
   const DEAL_MS = 650, DEAL_AFTER_EXCHANGE_MS = 420, THINK_MS = 620, THINK_LOCAL_OUT_MS = 340, READ_MS = 760, READ_LOCAL_OUT_MS = 260, LAST_PLAY_MS = 950;
   const REV_FLASH_MS = 3000;
+  const CROWN_MS = 2000, CROWN_REDUCED_MS = 1850, CROWN_EXIT_MS = 180;
+  const DIAL_EXIT_MS = 120;
+  const MUSIC_SCREENS = ['home', 'rules', 'ranking', 'lan'];
   const MINUS = '\u2212';
 
   // ---------------------------------------------------------------------------------------------
   // État persistant
   // ---------------------------------------------------------------------------------------------
-  const defaultStore = () => ({ pseudo: 'Joueur', ruleset: 'CLASSIC', count: 4, level: 'MOYEN', reduceMotion: false,
+  const defaultStore = () => ({ pseudo: 'Joueur', ruleset: 'CLASSIC', count: 4, level: 'MOYEN', reduceMotion: false, music: true,
     scores: { names: [], totals: [], roundsPlayed: [], presidencies: [], history: [] }, pending: null, recordedKey: null });
   let store = defaultStore();
   function loadStore() {
@@ -25,6 +32,7 @@
         if (E.LEVELS.indexOf(store.level) < 0) store.level = 'MOYEN';
         if ([4, 5, 6].indexOf(Number(store.count)) < 0) store.count = 4;
         if (store.ruleset !== 'JOKER_REVOLUTION') store.ruleset = 'CLASSIC';
+        if (typeof store.music !== 'boolean') store.music = true;
         store.pseudo = E.cleanPseudo(store.pseudo) || 'Joueur';
       }
     } catch (e) { store = defaultStore(); }
@@ -55,6 +63,13 @@
   let lastPlayCards = null, lastPlayAuthor = '';
   let revFlashUntil = 0, revFlashSerial = -1, revFlashText = '';
   let revFlashTimer = null, revCheckTimer = null;
+  // Couronne « PRÉSIDENT COURONNÉ » (fin de manche, Classic et Joker) et compteurs d'événements audio.
+  let crownShowing = false, crownTimer = null, crownDoneCb = null, crownHideTimer = null;
+  let revEndSerialSeen = -1, roundRevEndCount = 0, roundRevEndCounted = false;
+  let guestCrownSeen = -1;      // LAN invité : numéro de la dernière couronne jouée localement
+  // Décompte de la fenêtre hors tour (1,25 s) : boucle d'animation, expiration, pose de bot programmée.
+  let winRaf = null, winAnnouncedSerial = -1, winTimeoutTimer = null, winBotSerial = -1, winBotSeat = -1;
+  let dialTrickSize = '';
   let exchangeSel = [];
   let timers = [];
   let roundRecordedKey = store.recordedKey || null;
@@ -63,7 +78,16 @@
   let systemReduced = !!(motionQuery && motionQuery.matches);
 
   function motionOn() { return !store.reduceMotion && !systemReduced; }
-  function clearTimers() { timers.forEach((t) => clearTimeout(t)); timers = []; if (revFlashTimer) { clearTimeout(revFlashTimer); revFlashTimer = null; } hide('revflash'); $('board').classList.remove('flashing'); }
+  function clearTimers() {
+    timers.forEach((t) => clearTimeout(t)); timers = [];
+    if (revFlashTimer) { clearTimeout(revFlashTimer); revFlashTimer = null; }
+    hide('revflash'); $('board').classList.remove('flashing'); revFlashUntil = 0;
+    if (crownTimer) { clearTimeout(crownTimer); crownTimer = null; }
+    if (crownHideTimer) { clearTimeout(crownHideTimer); crownHideTimer = null; }
+    crownShowing = false; crownDoneCb = null; hide('crown');
+    stopDialLoop(); closeDial();
+    winBotSerial = -1; winBotSeat = -1;
+  }
   function later(fn, ms) { const id = setTimeout(() => { timers = timers.filter((t) => t !== id); fn(); }, ms); timers.push(id); return id; }
 
   // ---------------------------------------------------------------------------------------------
@@ -105,12 +129,39 @@
     screen = name;
     SCREENS.forEach((s) => { if (s === 'screen-' + name) show(s); else hide(s); });
     document.body.classList.toggle('reduce-motion', !motionOn());
+    syncAudioMotion();
     if (name === 'home') renderHome();
     else if (name === 'game') renderTable();
     else if (name === 'exchange') renderExchange();
     else if (name === 'result') renderResult();
     else if (name === 'ranking') renderRanking();
     else if (name === 'settings') renderSettings();
+    if (name !== 'game') { stopDialLoop(); closeDial(); }
+    refreshMusic();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Audio (js/audio.js) : jingles et musique d'ambiance baroque. Toute défaillance audio est muette.
+  // ---------------------------------------------------------------------------------------------
+  function audio() { return window.PRAudio || null; }
+  function playJingle(kind) { const a = audio(); if (a) { try { a.playJingle(kind); } catch (e) { /* silencieux */ } } refreshMusic(); }
+  /** Vrai pendant une affiche (Révolution ou couronne) : la musique d'ambiance doit se taire. */
+  function posterActive() { return crownShowing || (revFlashUntil && Date.now() < revFlashUntil); }
+  /** Musique d'ambiance : seulement hors partie (accueil, règles, classement, salon), jamais pendant une affiche. */
+  function refreshMusic() {
+    const a = audio(); if (!a) return;
+    const idle = MUSIC_SCREENS.indexOf(screen) >= 0 && document.visibilityState !== 'hidden' && !posterActive();
+    try { a.updateMusic(idle, a.busy()); } catch (e) { /* silencieux */ }
+  }
+  function syncMusicEnabled() { const a = audio(); if (a) { try { a.setMusicEnabled(!!store.music); } catch (e) { /* silencieux */ } } refreshMusic(); }
+  /** Transmet le mouvement réduit à l'audio : comme sur Android 2.8.0, les jingles sont alors coupés. */
+  function syncAudioMotion() { const a = audio(); if (a && a.setReducedMotion) { try { a.setReducedMotion(!motionOn()); } catch (e) { /* silencieux */ } } }
+  let audioUnlocked = false;
+  /** Débloque l'AudioContext au premier geste de l'utilisateur (règles d'autoplay des navigateurs). */
+  function unlockAudio() {
+    const a = audio(); if (!a) return;
+    try { a.unlock(); } catch (e) { /* silencieux */ }
+    if (!audioUnlocked) { audioUnlocked = true; refreshMusic(); }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -165,6 +216,8 @@
     roundRecordedKey = null; store.recordedKey = null;
     actionStatus = ''; botThinking = false; finishingRound = false; lastPlayCards = null; lastPlayAuthor = '';
     revFlashUntil = 0; revFlashSerial = -1;
+    revEndSerialSeen = -1; roundRevEndCount = 0; roundRevEndCounted = false;
+    winAnnouncedSerial = -1; winBotSerial = -1; winBotSeat = -1; dialTrickSize = '';
     dealing = true;
     gameStatus = 'Distribution du paquet de ' + (game.ruleset === 'JOKER_REVOLUTION' ? '56' : '52') + ' cartes…';
     goto('game');
@@ -189,6 +242,8 @@
       // Le bandeau « X fait une RÉVOLUTION » (3 s) ne vaut que pour le déclenchement : une reprise en cours de révolution
       // garde l'encadré doré sans rejouer le flash.
       revFlashSerial = game.revolutionSerial; revFlashUntil = 0;
+      revEndSerialSeen = -1; roundRevEndCount = 0; roundRevEndCounted = false;
+      winAnnouncedSerial = -1; winBotSerial = -1; winBotSeat = -1; dialTrickSize = '';
     }
     if (game.isExchangePending()) { exchangeSel = []; goto('exchange'); return; }
     if (game.isComplete()) { ensureRoundRecorded(); goto('result'); return; }
@@ -225,8 +280,24 @@
       const seat = g.revolutionSeat >= 0 ? g.revolutionSeat : g.currentPlayerIndex();
       const name = g.players[seat] ? g.players[seat].name : '';
       startRevFlash(name + ' fait une RÉVOLUTION');
+      playJingle('REV_START');
+    }
+    // Fin de Révolution (code 26) : carré qui l'éteint, ou fin de manche sous Révolution active.
+    if (variant) {
+      const endNow = revEndSerialNow(g);
+      if (endNow > 0 && endNow !== revEndSerialSeen) { revEndSerialSeen = endNow; playJingle('REV_END'); announce('Fin de Révolution'); }
+      else if (endNow <= 0) revEndSerialSeen = -1;
     }
     if (dealing) { show('dealing'); $('dealing-text').textContent = gameStatus || 'Distribution du paquet…'; } else hide('dealing');
+    syncWindow();
+    refreshMusic();
+  }
+
+  /** Numéro absolu de fin de Révolution : compteur du moteur + fin de manche sous Révolution active. */
+  function revEndSerialNow(g) {
+    if (!g || g.ruleset !== 'JOKER_REVOLUTION') return 0;
+    if (g.isComplete() && g.isRevolution() && !roundRevEndCounted) { roundRevEndCounted = true; roundRevEndCount++; }
+    return (g.revolutionEndSerial || 0) + roundRevEndCount;
   }
 
   function startRevFlash(text) {
@@ -245,7 +316,253 @@
     show('revflash');
     $('board').classList.add('flashing');
     $('revbox').style.top = 'calc(50% - 78px)';
-    revFlashTimer = setTimeout(() => { revFlashUntil = 0; hide('revflash'); $('board').classList.remove('flashing'); revFlashTimer = null; }, REV_FLASH_MS);
+    revFlashTimer = setTimeout(() => { revFlashUntil = 0; hide('revflash'); $('board').classList.remove('flashing'); revFlashTimer = null; refreshMusic(); }, REV_FLASH_MS);
+    refreshMusic();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Fenêtre hors tour de 1,25 s (code 26, spec §2.B) : anneau dégressif + badge « 1,2 s » … « 0,1 s ».
+  // - le joueur local détient la combinaison : anneau autour de chaque carte éligible, badge sur la
+  //   dernière (paire : la plus à droite) ; sinon anneau et badge autour de la zone du pli ;
+  // - chiffre tronqué au dixième (paliers 100 ms ; 250 ms en mouvement réduit), plafonné à « 1,2 s » ;
+  // - balayage horaire depuis 12 h, linéaire sur 1 250 ms ; mouvement réduit : anneau statique à 60 % ;
+  // - fondu de sortie 120 ms ; annonce vocale unique à l'ouverture ; expiration sans pénalité.
+  // ---------------------------------------------------------------------------------------------
+  const DIAL_C = 2 * Math.PI * 9.5;
+  function sameCards(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    const keys = {};
+    a.forEach((c) => { if (c) keys[c.key] = true; });
+    return b.every((c) => c && keys[c.key]);
+  }
+  function windowUsable() {
+    return !!game && screen === 'game' && !dealing && !finishingRound && !game.isComplete() && !game.isStalled() && !game.isExchangePending();
+  }
+  function localWindowClosing() {
+    if (!windowUsable() || !game.isSquareChanceLive()) return null;
+    return game.squareClosingCards(0);
+  }
+  /** Libellé du badge pour un temps restant : tronqué au dixième, plafonné à « 1,2 s ». */
+  function dialLabel(remainingMs) {
+    const step = motionOn() ? 100 : 250;
+    let shown = Math.max(step, Math.floor(Math.max(0, remainingMs) / step) * step);
+    shown = Math.min(E.SQUARE_WINDOW_MS, shown);
+    const tenths = Math.min(12, Math.floor(shown / 100));
+    return Math.floor(tenths / 10) + ',' + (tenths % 10) + ' s';
+  }
+  function makeRing() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'dial-ring'); svg.setAttribute('aria-hidden', 'true');
+    const c = document.createElementNS(NS, 'circle');
+    c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '9.5');
+    c.setAttribute('fill', 'none'); c.setAttribute('stroke', '#F2D797'); c.setAttribute('stroke-width', '2.5'); c.setAttribute('stroke-linecap', 'round');
+    c.setAttribute('transform', 'rotate(-90 12 12)');
+    c.setAttribute('stroke-dasharray', DIAL_C.toFixed(2));
+    c.setAttribute('stroke-dashoffset', '0');
+    svg.appendChild(c);
+    return svg;
+  }
+  function makeRectRing(w, h) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('class', 'dial-ring-rect'); svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('width', w); svg.setAttribute('height', h); svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    const rect = document.createElementNS(NS, 'rect');
+    rect.setAttribute('x', '1.5'); rect.setAttribute('y', '1.5'); rect.setAttribute('width', Math.max(1, w - 3)); rect.setAttribute('height', Math.max(1, h - 3));
+    rect.setAttribute('rx', '12'); rect.setAttribute('fill', 'none'); rect.setAttribute('stroke', '#F2D797'); rect.setAttribute('stroke-width', '2.5');
+    rect.setAttribute('stroke-linecap', 'round');
+    svg.appendChild(rect);
+    return svg;
+  }
+  function stopDialLoop() { if (winRaf) { cancelAnimationFrame(winRaf); winRaf = null; } }
+  // Premier dessin immédiat (la pastille et l’anneau sont visibles dès l’ouverture de la fenêtre), puis boucle rAF.
+  function startDialLoop() { if (!winRaf) { drawDial(); winRaf = requestAnimationFrame(dialFrame); } }
+  function dialFrame() {
+    winRaf = null;
+    if (!windowUsable() || !game.isSquareChanceLive()) { closeDial(); return; }
+    drawDial();
+    winRaf = requestAnimationFrame(dialFrame);
+  }
+  function drawDial() {
+    const g = game;
+    if (!g) return;
+    const remaining = g.squareChanceRemainingMs();
+    if (remaining <= 0) { closeDial(); return; }
+    const reduced = !motionOn();
+    const fraction = Math.max(0, Math.min(1, remaining / E.SQUARE_WINDOW_MS));
+    const label = dialLabel(remaining);
+    const closing = g.squareClosingCards(0) || [];
+    const wanted = closing.map((c) => c.key);
+    // 1) Cartes éligibles de la main locale : un anneau par carte, badge sur la dernière (paire : la plus à droite).
+    document.querySelectorAll('#hand .cardbtn').forEach((btn) => {
+      const idx = wanted.indexOf(btn.dataset.key);
+      const ring = btn.querySelector('.dial-ring'), badge = btn.querySelector('.dial-badge');
+      if (idx < 0) { if (ring) ring.remove(); if (badge) badge.remove(); btn.classList.remove('eligible'); return; }
+      btn.classList.add('eligible');
+      let r = ring;
+      if (!r) { r = makeRing(); btn.appendChild(r); }
+      const circle = r.querySelector('circle');
+      circle.setAttribute('stroke-dashoffset', reduced ? '0' : (DIAL_C * (1 - fraction)).toFixed(2));
+      r.style.opacity = reduced ? '0.6' : '1';
+      let b = badge;
+      if (!b) { b = el('span', 'dial-badge', ''); btn.appendChild(b); }
+      b.style.display = idx === wanted.length - 1 ? '' : 'none';
+      if (b.textContent !== label) b.textContent = label;
+    });
+    // 2) Détenteur non local (bot ou autre appareil LAN) : anneau et badge autour de la zone du pli.
+    const layer = $('dial-layer');
+    if (!layer) return;
+    if (wanted.length === 0) {
+      const trick = $('trick'), board = $('board');
+      const br = board.getBoundingClientRect(), tr = trick.getBoundingClientRect();
+      const pad = 7;
+      const w = Math.max(60, Math.round(tr.width + pad * 2)), h = Math.max(46, Math.round(tr.height + pad * 2));
+      let holder = layer.querySelector('.dial-trick');
+      if (!holder) { holder = el('div', 'dial-trick'); holder.appendChild(el('span', 'dial-badge', '')); layer.appendChild(holder); }
+      holder.style.left = Math.round(tr.left - br.left - pad) + 'px';
+      holder.style.top = Math.round(tr.top - br.top - pad) + 'px';
+      holder.style.width = w + 'px'; holder.style.height = h + 'px';
+      const sizeKey = w + 'x' + h;
+      let svg = holder.querySelector('svg');
+      if (!svg || dialTrickSize !== sizeKey) {
+        if (svg) svg.remove();
+        svg = makeRectRing(w, h);
+        holder.insertBefore(svg, holder.firstChild);
+        dialTrickSize = sizeKey;
+      }
+      const rect = svg.querySelector('rect');
+      const perim = 2 * ((w - 3) + (h - 3));
+      rect.setAttribute('stroke-dasharray', perim.toFixed(2));
+      rect.setAttribute('stroke-dashoffset', reduced ? '0' : (perim * (1 - fraction)).toFixed(2));
+      svg.style.opacity = reduced ? '0.6' : '1';
+      const b = holder.querySelector('.dial-badge');
+      if (b.textContent !== label) b.textContent = label;
+      layer.classList.remove('hidden');
+    } else {
+      const holder = layer.querySelector('.dial-trick'); if (holder) holder.remove();
+      layer.classList.add('hidden');
+    }
+  }
+  /** Ferme le décompte avec un fondu de sortie de 120 ms (disparition nette en mouvement réduit). */
+  function closeDial() {
+    stopDialLoop();
+    if (winTimeoutTimer) { clearTimeout(winTimeoutTimer); winTimeoutTimer = null; }
+    const layer = $('dial-layer');
+    if (layer) { layer.classList.add('hidden'); layer.innerHTML = ''; }
+    dialTrickSize = '';
+    const fade = motionOn();
+    document.querySelectorAll('#hand .cardbtn.eligible').forEach((btn) => {
+      btn.classList.remove('eligible');
+      const nodes = btn.querySelectorAll('.dial-ring,.dial-badge');
+      if (!nodes.length) return;
+      if (fade) {
+        btn.classList.add('dial-fade');
+        setTimeout(() => { btn.classList.remove('dial-fade'); btn.querySelectorAll('.dial-ring,.dial-badge').forEach((n) => n.remove()); }, DIAL_EXIT_MS);
+      } else nodes.forEach((n) => n.remove());
+    });
+  }
+  /** À appeler après chaque rendu de la table : ouvre, met à jour ou ferme le décompte. */
+  function syncWindow() {
+    if (!windowUsable() || !game.isSquareChanceLive()) { closeDial(); return; }
+    const serial = game.squareChanceSerial;
+    if (serial !== winAnnouncedSerial) {
+      winAnnouncedSerial = serial;
+      const closing = game.squareClosingCards(0);
+      const myTurn = game.currentPlayerIndex() === 0 && !botThinking;
+      announce(closing ? E.squareLocalMessage(closing, myTurn) : E.squareOpenMessage(game.squareChanceSize));
+    }
+    startDialLoop();
+    scheduleWindowExpiry();
+  }
+  function scheduleWindowExpiry() {
+    if (winTimeoutTimer) { clearTimeout(winTimeoutTimer); winTimeoutTimer = null; }
+    if (!game) return;
+    const remaining = game.squareChanceRemainingMs();
+    if (remaining <= 0) { onWindowTimeout(); return; }
+    winTimeoutTimer = setTimeout(onWindowTimeout, remaining + 15);
+  }
+  /** Échéance atteinte : la fenêtre se referme sans pénalité et la partie reprend normalement. */
+  function onWindowTimeout() {
+    winTimeoutTimer = null;
+    if (!game) return;
+    if (game.isSquareChanceOpen()) {
+      const remaining = game.squareChanceRemainingMs();
+      if (remaining > 0) { scheduleWindowExpiry(); return; }
+    }
+    closeDial();
+    if (screen !== 'game') return;
+    // La sélection faite hors tour n'est plus valable : on repart d'une main neutre.
+    if (game.currentPlayerIndex() !== 0) { selected = []; selectedKeys = []; }
+    botThinking = false;
+    renderTable();
+    runBotTurns();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Couronne « PRÉSIDENT COURONNÉ » (code 26, spec §2.C) : à la fin de la manche, en Classic comme en
+  // Joker & Révolution. Dorée à 5 pointes, pointe vers le cartouche du siège du Président, plaque
+  // arrondie, 2,0 s (entrée 160 ms + maintien + sortie 180 ms), statique 1,85 s en mouvement réduit.
+  // Elle attend la fin de l'affiche Révolution et de tout jingle en cours ; annonce vocale unique.
+  // ---------------------------------------------------------------------------------------------
+  function showCrownThen(cb) { crownDoneCb = cb; pumpCrown(); }
+  function pumpCrown() {
+    if (!crownDoneCb || crownShowing) return;
+    if (crownTimer) { clearTimeout(crownTimer); crownTimer = null; }
+    const posterBusy = (revFlashUntil && Date.now() < revFlashUntil) || (screen !== 'game') || dealing;
+    const a = audio();
+    if (posterBusy || (a && a.busy())) { crownTimer = setTimeout(pumpCrown, 80); return; }
+    showCrownNow();
+  }
+  function showCrownNow() {
+    const g = game; if (!g) return;
+    const seat = g.presidentSeat >= 0 ? g.presidentSeat : (g.currentPresidentSeat ? g.currentPresidentSeat() : -1);
+    const name = seat >= 0 && g.players[seat] ? g.players[seat].name : '';
+    const node = $('crown');
+    if (!node) { const cb = crownDoneCb; crownDoneCb = null; if (cb) cb(); return; }
+    $('crown-name').textContent = name + ' devient Président';
+    node.classList.remove('hidden', 'show', 'above', 'below');
+    crownShowing = true;
+    placeCrown(seat);
+    void node.offsetWidth;
+    node.classList.add('show');
+    playJingle('PRESIDENT');
+    announce(name + ' devient Président');
+    refreshMusic();
+    const dur = motionOn() ? CROWN_MS : CROWN_REDUCED_MS;
+    crownTimer = setTimeout(() => {
+      crownTimer = null;
+      node.classList.remove('show');
+      crownShowing = false;
+      refreshMusic();
+      crownHideTimer = setTimeout(() => { crownHideTimer = null; if (!crownShowing) node.classList.add('hidden'); }, motionOn() ? CROWN_EXIT_MS : 0);
+      const cb = crownDoneCb; crownDoneCb = null;
+      if (cb) cb();
+    }, dur);
+  }
+  function placeCrown(seat) {
+    const board = $('board'), node = $('crown');
+    if (!board || !node) return;
+    const br = board.getBoundingClientRect();
+    const W = br.width, H = br.height;
+    let cx = W / 2, sy = H / 2, sh = 0;
+    const seatNode = seat >= 0 ? document.querySelector('.seat[data-seat="' + seat + '"]') : null;
+    if (seatNode) {
+      const r = seatNode.getBoundingClientRect();
+      cx = r.left - br.left + r.width / 2; sy = r.top - br.top + r.height / 2; sh = r.height;
+    }
+    const w = node.offsetWidth || 200, h = node.offsetHeight || 72;
+    // Siège dans la moitié haute : la plaque passe sous le siège (pointe vers le haut) ; sinon au-dessus.
+    const below = sy < H / 2;
+    node.classList.toggle('below', below);
+    node.classList.toggle('above', !below);
+    const left = Math.max(6, Math.min(W - w - 6, cx - w / 2));
+    let top = below ? (sy + sh / 2 + 16) : (sy - sh / 2 - 16 - h);
+    top = Math.max(4, Math.min(H - h - 4, top));
+    node.style.left = Math.round(left) + 'px'; node.style.top = Math.round(top) + 'px';
+    // La pointe reste alignée sur le cartouche du siège, même quand la plaque est décalée par le bord.
+    const ptrX = Math.max(16, Math.min(w - 16, cx - left));
+    node.style.setProperty('--ptr-x', Math.round(ptrX) + 'px');
   }
 
   // Géométrie du plateau : ovale, anneau elliptique équidistant (angle i×360°/n depuis le bas, sens horaire réel :
@@ -476,13 +793,18 @@
       const received = g.receivedCards(0).map((c) => c.key);
       const validKeys = {};
       selected.forEach((c) => { validKeys[c.key] = true; });
+      // Fenêtre hors tour de 1,25 s : la ou les cartes qui ferment le carré sont mises en avant.
+      const closing = localWindowClosing();
+      const closingKeys = {};
+      if (closing) closing.forEach((c) => { closingKeys[c.key] = true; });
       local.hand.forEach((card) => {
-        const btn = el('button', 'cardbtn' + (validKeys[card.key] ? ' sel' : '') + (received.indexOf(card.key) >= 0 ? ' recv' : ''));
+        const eligible = !!closingKeys[card.key];
+        const btn = el('button', 'cardbtn' + (validKeys[card.key] ? ' sel' : '') + (received.indexOf(card.key) >= 0 ? ' recv' : '') + (eligible ? ' eligible' : ''));
         btn.type = 'button';
         btn.style.width = w + 'px'; btn.style.height = h + 'px';
         btn.dataset.key = card.key;
         btn.setAttribute('aria-pressed', validKeys[card.key] ? 'true' : 'false');
-        btn.setAttribute('aria-label', card.spokenName() + (received.indexOf(card.key) >= 0 ? ', carte reçue à l’échange' : ''));
+        btn.setAttribute('aria-label', card.spokenName() + (received.indexOf(card.key) >= 0 ? ', carte reçue à l’échange' : '') + (eligible ? ', ferme le carré hors tour' : ''));
         const face = cardFace(card, w, h); face.style.fontSize = (geo && geo.handFont) || 16;
         btn.appendChild(face);
         btn.appendChild(el('span', 'tick', '✓'));
@@ -497,8 +819,9 @@
       actions.classList.add('hidden');
     } else {
       actions.classList.remove('hidden');
-      const sel = E.analyzeSelection(selected, g.hasOpenTrick() ? g.currentPlay : [], g.ruleset, g.isRevolution());
-      const canPlay = myTurn && selected.length > 0 && g.canPlay(selected);
+      // Comme sur Android, la fermeture hors tour prime sur le tour normal, même quand c'est aussi le tour du joueur.
+      const oot = !!localWindowClosing() && g.canPlayOutOfTurn(0, selected);
+      const canPlay = selected.length > 0 && ((myTurn && g.canPlay(selected)) || oot);
       const canPass = myTurn && g.canPassCurrent();
       $('btn-play-cards').disabled = !canPlay;
       $('btn-pass').disabled = !canPass;
@@ -508,11 +831,16 @@
 
   function renderStatus() {
     const g = game;
+    const myTurnNow = g.currentPlayerIndex() === 0 && !dealing && !finishingRound && !botThinking;
+    const closing = localWindowClosing();
     let text;
     if (selected.length) {
-      const sel = E.analyzeSelection(selected, g.hasOpenTrick() ? g.currentPlay : [], g.ruleset, g.isRevolution());
+      const ootSel = !!closing && g.canPlayOutOfTurn(0, selected);
+      const sel = E.analyzeSelection(selected, g.hasOpenTrick() ? g.currentPlay : [], g.ruleset, g.isRevolution(), g.constraintRank ? g.constraintRank() : 0, ootSel);
       text = sel.line;
-    } else if (g.isStalled()) text = E.stalledMessage(g);
+    } else if (closing) text = E.squareLocalMessage(closing, myTurnNow);
+    else if (g.isSquareChanceLive()) text = E.squareOpenMessage(g.squareChanceSize);
+    else if (g.isStalled()) text = E.stalledMessage(g);
     else if (dealing) text = gameStatus;
     else if (actionStatus) text = actionStatus;
     else if (gameStatus) text = gameStatus;
@@ -522,21 +850,68 @@
 
   function onCardTap(card) {
     if (!game) return;
-    if (game.currentPlayerIndex() !== 0 || dealing || game.isComplete() || game.isStalled() || game.isExchangePending() || finishingRound) return;
+    if (dealing || game.isComplete() || game.isStalled() || game.isExchangePending() || finishingRound) return;
+    const myTurn = game.currentPlayerIndex() === 0;
+    if (!myTurn) {
+      // Hors tour : seules les cartes qui ferment le carré pendant la fenêtre de 1,25 s sont sélectionnables.
+      const closing = localWindowClosing();
+      if (!closing) return;
+      const allowed = closing.map((c) => c.key);
+      if (allowed.indexOf(card.key) < 0) return;
+      const idx = selected.findIndex((c) => c.key === card.key);
+      if (idx >= 0) selected.splice(idx, 1);
+      else if (selected.length < allowed.length) selected.push(card);
+      renderHand(); renderStatus();
+      if (selected.length) {
+        announce(E.analyzeSelection(selected, game.hasOpenTrick() ? game.currentPlay : [], game.ruleset, game.isRevolution(), 0, true).announcement);
+      }
+      return;
+    }
     const idx = selected.findIndex((c) => c.key === card.key);
     if (idx >= 0) selected.splice(idx, 1);
     else if (selected.length < 4) selected.push(card);
     renderHand(); renderStatus();
-    if (selected.length) announce(E.analyzeSelection(selected, game.hasOpenTrick() ? game.currentPlay : [], game.ruleset, game.isRevolution()).announcement);
+    if (selected.length) {
+      const ootSel = !!localWindowClosing() && game.canPlayOutOfTurn(0, selected);
+      announce(E.analyzeSelection(selected, game.hasOpenTrick() ? game.currentPlay : [], game.ruleset, game.isRevolution(), game.constraintRank ? game.constraintRank() : 0, ootSel).announcement);
+    }
   }
 
   const blocked = () => !game || dealing || finishingRound || game.isComplete() || game.isStalled() || game.isExchangePending();
   function playSelected() {
-    if (blocked() || !selected.length || game.currentPlayerIndex() !== 0 || !game.canPlay(selected)) return;
+    if (blocked() || !selected.length) return;
     const cards = selected.slice();
+    // Pose hors tour (fenêtre de 1,25 s) : la combinaison exacte qui ferme le carré prime sur le tour normal,
+    // comme sur Android, même si c'est aussi le tour du joueur local.
+    if (localWindowClosing() && game.canPlayOutOfTurn(0, cards)) {
+      selected = []; selectedKeys = [];
+      if (isGuest()) { lan.net.send(lan.link, { t: 'oot', keys: cards.map((c) => c.key) }); renderTable(); return; }
+      applyOutOfTurn(0, cards);
+      return;
+    }
+    if (game.currentPlayerIndex() !== 0) return;
+    if (!game.canPlay(cards)) return;
     selected = [];
     if (isGuest()) { lan.net.send(lan.link, { t: 'play', keys: cards.map((c) => c.key) }); renderTable(); return; }
     applyPlay(0, cards);
+  }
+
+  /** Pose hors tour de la dernière carte / dernière paire qui ferme le carré (1,25 s) : pli fermé aussitôt. */
+  function applyOutOfTurn(seat, cards) {
+    let result;
+    try { result = game.playOutOfTurnSquare(seat, cards); } catch (e) { return; }
+    let msg = E.outOfTurnMessage(game, seat, result);
+    if (result.sanctionedFinish) msg += ' Fin sur un 2 : sanction appliquée au classement.';
+    if (result.roundFinished || game.isComplete()) msg += ' La manche est terminée.';
+    lanEv = { kind: 'oot', seat, result: slim(result) };
+    actionStatus = msg; gameStatus = msg; botThinking = false;
+    selected = []; selectedKeys = [];
+    closeDial();
+    if (game.isStalled()) { gameStatus = actionStatus = E.stalledMessage(game); goto('result'); return; }
+    if (result.roundFinished || game.isComplete()) { finishRoundWithLastPlay(seat, result.playedCards, true); return; }
+    renderTable(); announce(msg);
+    saveStore();
+    runBotTurns();
   }
 
   function applyPlay(seat, cards) {
@@ -578,6 +953,8 @@
     if (!game || isGuest() || (screen !== 'game' && !lan)) return;
     const g = game;
     if (g.isComplete() || g.isStalled() || g.isExchangePending() || dealing || finishingRound) return;
+    // Code 26 : la fenêtre hors tour de 1,25 s a priorité ; aucun tour normal avant son terme.
+    if (g.isSquareChanceLive()) { runWindowBots(); return; }
     if (!g.players[g.currentPlayerIndex()].bot) { botThinking = false; renderTable(); return; }
     const expectedSeat = g.currentPlayerIndex();
     botThinking = true;
@@ -608,6 +985,50 @@
     }, thinkDelay);
   }
 
+  /**
+   * Fenêtre hors tour de 1,25 s (code 26) : si le joueur local détient la combinaison, aucun bot ne pose ;
+   * sinon le premier bot éligible (ordre des sièges) pose la dernière carte / paire qui ferme le carré après
+   * min(300 ms, restant − 80 ms), immédiatement en mouvement réduit. Un détenteur humain distant (LAN)
+   * laisse la fenêtre expirer ou pose depuis son appareil.
+   */
+  function runWindowBots() {
+    const g = game;
+    if (!g || isGuest() || !g.isSquareChanceLive()) return;
+    const serial = g.squareChanceSerial;
+    if (winBotSerial === serial) return;
+    const holders = g.squareChanceSeats();
+    if (holders.indexOf(0) >= 0) { if (botThinking) { botThinking = false; renderTable(); } return; }
+    let actor = -1;
+    for (let i = 0; i < holders.length; i++) { const s = holders[i]; if (g.players[s] && g.players[s].bot) { actor = s; break; } }
+    if (actor < 0) return;
+    winBotSerial = serial; winBotSeat = actor;
+    botThinking = true;
+    renderTable();
+    const animate = motionOn();
+    const remaining = g.squareChanceRemainingMs();
+    const delay = animate ? Math.max(0, Math.min(300, remaining - 80)) : 0;
+    later(() => {
+      if (game !== g || (screen !== 'game' && !lan) || g.isComplete() || finishingRound) return;
+      if (!g.isSquareChanceLive() || g.squareChanceSerial !== serial) { botThinking = false; renderTable(); runBotTurns(); return; }
+      const cards = g.squareClosingCards(actor);
+      if (!cards || !cards.length) { botThinking = false; renderTable(); return; }
+      let result;
+      try { result = g.playOutOfTurnSquare(actor, cards); } catch (e) { botThinking = false; return; }
+      let msg = E.outOfTurnMessage(g, actor, result);
+      if (result.sanctionedFinish) msg += ' Fin sur un 2 : sanction appliquée au classement.';
+      const roundOver = result.roundFinished || g.isComplete();
+      if (roundOver) msg += ' La manche est terminée.';
+      lanEv = { kind: 'oot', seat: actor, result: slim(result) };
+      actionStatus = msg; gameStatus = msg; botThinking = false;
+      if (roundOver) { finishRoundWithLastPlay(actor, result.playedCards, true); return; }
+      if (g.isStalled()) { gameStatus = actionStatus = E.stalledMessage(g); goto('result'); return; }
+      renderTable(); announce(msg);
+      saveStore();
+      const readDelay = animate ? 140 : 40;
+      later(() => { if (game === g && (screen === 'game' || lan) && !finishingRound) runBotTurns(); }, readDelay);
+    }, delay);
+  }
+
   function finishRoundWithLastPlay(actorSeat, playedCards, played) {
     finishingRound = true; botThinking = false;
     if (played && playedCards && playedCards.length) {
@@ -618,7 +1039,11 @@
     later(() => {
       lastPlayCards = null; lastPlayAuthor = ''; finishingRound = false;
       ensureRoundRecorded();
-      goto('result');
+      const g = game;
+      // Code 26 : couronne « PRÉSIDENT COURONNÉ » sur le plateau, avant l'écran de fin (Classic comme Joker).
+      if (g && g.presidentSeat >= 0 && screen === 'game') {
+        showCrownThen(() => { if (game === g) goto('result'); });
+      } else goto('result');
     }, motionOn() ? LAST_PLAY_MS : 350);
   }
 
@@ -690,6 +1115,7 @@
   function startAfterExchange() {
     selected = []; selectedKeys = []; botThinking = false; finishingRound = false; lastPlayCards = null; lastPlayAuthor = '';
     revFlashSerial = -1; revFlashUntil = 0;
+    winAnnouncedSerial = -1; winBotSerial = -1; winBotSeat = -1; dialTrickSize = '';
     dealing = true; lanEv = null;
     gameStatus = actionStatus = 'Distribution du paquet…';
     goto('game');
@@ -764,6 +1190,8 @@
     roundRecordedKey = null; store.recordedKey = null;
     dealing = false; botThinking = false; finishingRound = false; lastPlayCards = null; lastPlayAuthor = '';
     revFlashSerial = -1; revFlashUntil = 0;
+    revEndSerialSeen = -1; roundRevEndCount = 0; roundRevEndCounted = false;
+    winAnnouncedSerial = -1; winBotSerial = -1; winBotSeat = -1; dialTrickSize = '';
     saveStore();
     if (game.isExchangePending()) { goto('exchange'); }
     else startAfterExchange();
@@ -820,27 +1248,33 @@
     '56 cartes : paquet standard plus exactement quatre jokers stables. Distribution horaire ; les cartes restantes vont aux premiers sièges.',
     'Ordre normal : 3…10, Valet, Dame, Roi, As, 2. En révolution, ordre inverse : 2, As, Roi, Dame, Valet, 10…3.',
     'Combinaisons : solo, paire, brelan ou carré de même rang effectif. Pour battre : même taille et rang égal ou supérieur selon l’ordre actif.',
+    'Quatre ou rien (en Joker & Révolution seulement) : quand un joueur répète exactement le rang et la taille du coup précédent (un joker qui copie ce rang compte comme ce rang), le joueur suivant doit poser le même rang à la même taille ou passer. S’il pose le rang demandé, la contrainte reste pour le suivant ; dès qu’un joueur passe, elle tombe. Un coup qui ferme le pli (2 en ordre normal, 3 en révolution, carré) ne laisse aucune contrainte. En révolution, le 2 est une carte ordinaire : deux 2 consécutifs imposent un 2 ou passer.',
     'Un 2 ferme le pli en ordre normal ; en révolution, c’est le 3. Un carré posé en un coup par un seul joueur ferme le pli et inverse l’ordre ; un carré suivant rebascule. Le nouveau paquet repart en ordre normal.',
     'Un carré complété progressivement (cartes posées une à une ou par paires) ferme aussi immédiatement le pli, sans déclencher de révolution. Le dernier joueur à compléter le carré ouvre le pli suivant. Un joker seul ne peut pas compléter un carré ; utilisé dans une paire avec une carte naturelle du même rang, il compte pour le carré et ferme le pli.',
+    'Dernière carte ou dernière paire d’un carré (1,25 s) : quand une pose laisse un carré à une carte près (trois cartes du rang dans le pli) ou à une paire près (deux cartes du rang), tout joueur qui détient la dernière carte — ou la dernière paire — peut la poser hors tour pendant 1,25 seconde, même si ce n’est pas son tour. Un décompte (anneau et pastille « 1,2 s » … « 0,1 s ») s’affiche sur la carte éligible, ou autour du pli si le détenteur n’est pas vous. Le carré est alors complet : le pli se ferme, sans Révolution, et le joueur qui l’a fermé ouvre le pli suivant (s’il est sorti, le premier joueur actif après lui). Passé ce délai, la fenêtre se referme sans pénalité et la partie reprend normalement : la carte reste jouable à votre tour. Un 2 posé en Joker & Révolution hors tour reste sanctionné s’il termine la manche.',
+    'Président couronné : dès la première manche, quand un joueur pose ses dernières cartes correctement et devient Président, une couronne dorée le pointe sur la table et un jingle l’annonce — en Classic comme en Joker & Révolution. En Classic, les règles restent inchangées : le pli ne se ferme pas immédiatement, il suit la règle normale (tous les autres joueurs ont passé). En Joker & Révolution seulement, quand ce finisseur devient Président, le pli se ferme immédiatement, sans fenêtre hors tour ; le joueur suivant dans l’ordre du tour (sens horaire, joueurs sortis sautés) ouvre le pli suivant ; s’il ne reste qu’un joueur avec des cartes, la manche se termine normalement. Deux fins ne déclenchent jamais cette fermeture en Joker & Révolution : finir sur un 2, qui fait du finisseur le Trou du Cul et laisse la manche continuer, et finir sur un coup contenant un joker — le finisseur devient quand même Président (couronne et jingle), mais le pli n’est pas fermé immédiatement.',
     'Un joker ne se joue pas seul : il copie le rang d’au moins une carte naturelle dans le coup. Plusieurs jokers peuvent compléter une combinaison et suivre les effets du rang copié.',
     'Fin de manche : la manche s’arrête dès qu’il ne reste qu’un seul joueur avec des cartes en main. Ce dernier ne pose pas ses cartes restantes et n’est pas sanctionné pour ses 2 en main. Un joueur qui finit sur un 2 seul, une paire, un brelan ou un carré de 2 (y compris avec un joker copiant le 2) est sanctionné : les finisseurs sur 2 prennent les places du bas dans l’ordre inverse de leur sortie sur 2 (le dernier = Trou du Cul, le précédent = Vice-trou du Cul, etc.). Les autres joueurs, sortis normalement ou dernier restant, remplissent les places restantes dans leur ordre de sortie ; un sorti normal après un finisseur sur 2 passe devant lui.',
     'Exemples à quatre joueurs : B et C sortis normalement, puis A finit sur un 2 et D reste seul → B #1, C #2, D #3 Vice-trou du Cul, A #4 Trou du Cul. Si A puis B finissent sur 2, B est #4 Trou du Cul et A #3 Vice-trou du Cul, les autres places suivant l’ordre de sortie. Si A, B puis C finissent sur 2, C #4, B #3, A #2 et le dernier restant #1.',
     'Si aucun coup n’est légal, passer est permis sans piocher, même sur un pli libre. Si tout le monde passe sur un pli libre, la table reste bloquée : aucun vainqueur ni résultat n’est déclaré.',
     'Dès la manche 2, le Trou-du-cul donne ses deux meilleures cartes au Président, qui lui en rend deux ; le Vice-trou donne sa meilleure au Vice-président, qui lui en rend une. À rang égal : pique > cœur > carreau > trèfle.',
     'Pour le tri d’échange, un joker non attribué est considéré au-dessus du 2 ; les jokers sont départagés par pique > cœur > carreau > trèfle.',
-    'Barème : Président +2, Vice-président +1, Citoyen 0, Vice-trou du Cul −1, Trou du Cul −2 (Citoyen / Citoyenne à 5 et 6 joueurs).'
+    'Barème local : Président +2, Vice-président +1, Citoyen 0, Vice-trou du Cul −1, Trou du Cul −2 (Citoyen / Citoyenne à 5 et 6 joueurs). En ligne, le salon se partage par lien d’invitation et réunit jusqu’à six joueurs ; sur le même Wi‑Fi sans Internet, deux joueurs seulement.'
   ];
   const RULES_CLASSIC = [
     '4 à 6 joueurs. En solo, les sièges adverses sont des bots. Le dernier siège donne ; le premier, à sa gauche, entame.',
     '52 cartes sans joker, distribuées en sens horaire. Les cartes restantes vont aux premiers sièges dans cet ordre. Ordre : 2, As, Roi, Dame, Valet, 10…3.',
     'Combinaisons : solo, paire, brelan ou carré de même rang. Pas de suite ni de révolution.',
     'Pour battre : même nombre de cartes et rang strictement supérieur. L’égalité est interdite ; finir avec un 2 est permis.',
+    'Le Président classique reste inchangé : la règle « quatre ou rien » ne joue qu’en Joker & Révolution. En Classic, l’égalité est interdite : pour battre, il faut un rang strictement supérieur.',
     'Passer est permis sur un pli ouvert, même si vous pouvez jouer. Après la fermeture du pli, le joueur peut rejouer.',
     'Le pli ferme quand tous les autres joueurs encore en jeu ont passé depuis la dernière combinaison. Son dernier joueur actif entame ensuite.',
+    'Dernière carte ou dernière paire d’un carré (1,25 s) : quand une pose laisse un carré à une carte près (trois cartes du rang dans le pli) ou à une paire près (deux cartes du rang), tout joueur qui détient la dernière carte — ou la dernière paire — peut la poser hors tour pendant 1,25 seconde, même si ce n’est pas son tour. Un décompte (anneau et pastille « 1,2 s » … « 0,1 s ») s’affiche sur la carte éligible, ou autour du pli si le détenteur n’est pas vous. Le carré est alors complet : le pli se ferme et le joueur qui l’a fermé entame le suivant (s’il est sorti, le premier joueur actif après lui). Passé ce délai, la fenêtre se referme sans pénalité et la partie reprend normalement : la carte reste jouable à votre tour.',
+    'Président couronné : quand un joueur pose ses dernières cartes correctement et devient Président, une couronne dorée le pointe sur la table et un jingle l’annonce. En Classic, les règles restent inchangées : le pli ne se ferme pas immédiatement, il suit la règle normale (tous les autres joueurs ont passé).',
     'La manche s’arrête quand tous sauf le dernier sont sortis. Le classement suit l’ordre de sortie : Président, places neutres, Trou du cul.',
     'Dès la manche 2, le Trou-du-cul donne ses deux meilleures cartes au Président, qui lui en rend deux de son choix. Le Vice-trou donne sa meilleure carte au Vice-président, qui lui en rend une. À rang égal : pique > cœur > carreau > trèfle.',
     'Rejouer lance une nouvelle manche avec un nouveau paquet. L’échange reprend après la remise privée des cartes choisies.',
-    'Barème local : Président +2, Vice-président +1, Citoyen 0, Vice-trou du Cul −1, Trou du Cul −2 (Citoyen / Citoyenne à 5 et 6 joueurs).'
+    'Barème local : Président +2, Vice-président +1, Citoyen 0, Vice-trou du Cul −1, Trou du Cul −2 (Citoyen / Citoyenne à 5 et 6 joueurs). En ligne, le salon se partage par lien d’invitation et réunit jusqu’à six joueurs ; sur le même Wi‑Fi sans Internet, deux joueurs seulement.'
   ];
   function renderRules() {
     const fill = (id, lines) => { const box = $(id); box.innerHTML = ''; lines.forEach((l) => box.appendChild(el('div', 'rule', '•  ' + l))); };
@@ -848,6 +1282,9 @@
   }
 
   function renderSettings() {
+    const mOn = $('music-on'), mOff = $('music-off');
+    if (mOn) mOn.setAttribute('aria-pressed', String(!!store.music));
+    if (mOff) mOff.setAttribute('aria-pressed', String(!store.music));
     if (!game) return;
     const rs = game.ruleset === 'JOKER_REVOLUTION' ? 'Joker & Révolution' : 'Classic';
     $('settings-info').textContent = rs + ' · ' + game.players.length + ' joueurs · Bots ' + E.LEVEL_LABELS[game.botDifficulty] + ' · Manche ' + game.roundNumber;
@@ -885,7 +1322,7 @@
     s.players = turn(s.players.map((p, i) => (i === me ? p : Object.assign({}, p, { hand: p.hand.map(() => dummy) }))));
     s.ranking = s.ranking.map(rot); s.penalized = s.penalized.map(rot); s.passed = s.passed.map(rot); s.pending = s.pending.map(rot);
     s.trickPlays = s.trickPlays.map((t) => ({ seat: rot(t.seat), cards: t.cards }));
-    ['trickOwner', 'currentPlayer', 'revolutionSeat', 'squareChanceTurnSeat'].forEach((k) => { s[k] = rot(s[k]); });
+    ['trickOwner', 'currentPlayer', 'revolutionSeat', 'squareChanceTurnSeat', 'presidentSeat'].forEach((k) => { s[k] = rot(s[k]); });
     s.previousPlaces = turn(s.previousPlaces);
     s.received = keyed(s.received, (v, k) => (k === me ? v : []));
     s.choices = keyed(s.choices, () => []);
@@ -895,7 +1332,12 @@
   function lanSync(view) {
     if (!lan || lan.role !== 'host' || !lan.started || !game) return;
     const n = game.players.length;
-    lan.guests.forEach((q) => lan.net.send(q.link, { t: 'state', view, s: viewFor(q.seat), dealing, finishingRound, botThinking, status: gameStatus,
+    // Code 26 : état public de la fenêtre hors tour (1,25 s) — l'invité cale l'échéance sur son horloge locale.
+    const sqLive = game.isSquareChanceLive();
+    const sq = sqLive
+      ? { live: true, serial: game.squareChanceSerial, rank: game.squareChanceRank, size: game.squareChanceSize, durationMs: game.squareChanceDurationMs(), remainingMs: game.squareChanceRemainingMs() }
+      : { live: false, serial: game.squareChanceSerial };
+    lan.guests.forEach((q) => lan.net.send(q.link, { t: 'state', view, s: viewFor(q.seat), dealing, finishingRound, botThinking, status: gameStatus, sq,
       ev: lanEv && Object.assign({}, lanEv, { seat: (lanEv.seat - q.seat + n) % n }),
       last: lastPlayCards && { keys: lastPlayCards.map((c) => c.key), author: lastPlayAuthor } }));
   }
@@ -909,7 +1351,13 @@
     const g = E.deserializeGame(m.s); if (!g) return;
     const first = !game;
     game = g;
-    if (first) { roundRecordedKey = null; store.recordedKey = null; }
+    if (first) { roundRecordedKey = null; store.recordedKey = null; guestCrownSeen = -1; }
+    // Fenêtre hors tour relue : l'échéance de l'hôte est recopiée sur l'horloge monotone locale.
+    if (m.sq && m.sq.live && g.squareChanceRank !== 0) {
+      const rem = Math.max(0, Math.min(g.squareChanceDurationMs() || E.SQUARE_WINDOW_MS, Number(m.sq.remainingMs) || 0));
+      if (rem > 0) { g.squareChanceDeadline = g.squareNowMs() + rem; g.squareChanceStillOpen = true; }
+      else g.clearSquareChance();
+    }
     dealing = m.dealing; finishingRound = m.finishingRound;
     botThinking = m.botThinking || g.currentPlayerIndex() !== 0;
     if (g.currentPlayerIndex() === 0 && !m.botThinking) botThinking = false;
@@ -924,12 +1372,18 @@
     else if (ev && g.isStalled()) msg = E.stalledMessage(g);
     else if (ev && ev.result) {
       const r = Object.assign({}, ev.result, { playedCards: full(ev.result.playedCards) });
-      msg = ev.kind === 'play' ? E.turnMessage(g, ev.seat, r) : E.passTurnMessage(g, ev.seat, r);
+      msg = ev.kind === 'oot' ? E.outOfTurnMessage(g, ev.seat, r) : (ev.kind === 'play' ? E.turnMessage(g, ev.seat, r) : E.passTurnMessage(g, ev.seat, r));
       if (r.sanctionedFinish) msg += ' Fin sur un 2 : sanction appliquée au classement.';
       if (r.roundFinished || g.isComplete()) msg += ' La manche est terminée.';
     }
     gameStatus = actionStatus = msg;
     if (screen === m.view) { if (screen === 'game') renderTable(); else if (screen === 'exchange') renderExchange(); else renderResult(); }
+    else if (screen === 'game' && m.view === 'result' && g.presidentSerial > 0 && g.presidentSerial !== guestCrownSeen && g.presidentSeat >= 0) {
+      // Couronne « PRÉSIDENT COURONNÉ » sur le plateau de l'invité avant l'écran de fin (Classic comme Joker).
+      guestCrownSeen = g.presidentSerial;
+      renderTable();
+      showCrownThen(() => { if (game === g) goto('result'); });
+    }
     else goto(m.view);
   }
 
@@ -944,19 +1398,38 @@
     if (!lan || !msg) return;
     if (isGuest()) {
       if (msg.t === 'state') onGuestState(msg);
-      else if (msg.t === 'welcome') { clearInvite(); lanText('Connecté. En attente du lancement par l’hôte…'); }
-      else if (msg.t === 'refused') { leaveLan(); askConfirm('Salon fermé', 'La partie a commencé ou le salon est complet.', 'Compris', () => {}, true); }
+      else if (msg.t === 'welcome') {
+        if (msg.v && msg.v !== APP_VERSION) {
+          leaveLan();
+          askConfirm('Version différente', 'L’hôte utilise une autre version du site (' + msg.v + '). Rechargez la page pour charger la version ' + APP_VERSION + ', puis rejoignez le salon à nouveau.', 'Compris', () => {}, true);
+          return;
+        }
+        clearInvite(); lanText('Connecté. En attente du lancement par l’hôte…');
+      }
+      else if (msg.t === 'refused') {
+        leaveLan();
+        if (msg.reason === 'VERSION_MISMATCH') askConfirm('Version différente', 'L’hôte utilise une autre version du site. Rechargez la page pour charger la version ' + APP_VERSION + ', puis rejoignez le salon à nouveau.', 'Compris', () => {}, true);
+        else askConfirm('Salon fermé', 'La partie a commencé ou le salon est complet.', 'Compris', () => {}, true);
+      }
       return;
     }
     const q = lan.guests.find((x) => x.link === link) || (lan.net === window.PRNet ? lan.guests[0] : null);
     if (!q) return;
     if (msg.t === 'hello') {
+      // Code 26 : versions mixtes refusées (l'hôte et l'invité doivent être en 2.8.0).
+      if (msg.v !== APP_VERSION) {
+        lan.net.send(link, { t: 'refused', reason: 'VERSION_MISMATCH', host: APP_VERSION, guest: String(msg.v || '') });
+        lan.guests = lan.guests.filter((x) => x !== q);
+        setTimeout(() => { try { lan.net.close(link); } catch (e) { /* déjà fermé */ } }, 150);
+        askConfirm('Version différente', 'Un joueur tente de rejoindre le salon avec une autre version du site (' + String(msg.v || 'inconnue') + '). Cette version (' + APP_VERSION + ') refuse les versions mixtes : demandez-lui de recharger la page, puis de rejoindre à nouveau.', 'Compris', () => {}, true);
+        return;
+      }
       const taken = [store.pseudo].concat(lan.guests.filter((x) => x !== q).map((x) => x.name));
       const base = E.cleanPseudo(String(msg.name || '')) || 'Invité';
       let name = base;
       for (let i = 2; taken.indexOf(name) >= 0; i++) name = base.slice(0, 14) + ' ' + i;
       q.name = name;
-      lan.net.send(link, { t: 'welcome', name });
+      lan.net.send(link, { t: 'welcome', name, v: APP_VERSION });
       if (!lan.started) lobby();
       return;
     }
@@ -967,6 +1440,13 @@
       if (!need || cards.length !== need) return;
       try { game.submitExchange(seat, cards); } catch (e) { return; }
       if (game.isExchangePending()) renderExchange(); else startAfterExchange();
+      return;
+    }
+    // Pose hors tour (fenêtre 1,25 s) : l'invité qui détient la dernière carte / paire envoie { t:'oot', keys }.
+    if (msg.t === 'oot') {
+      if (blocked()) return;
+      const cards = cardsFromKeys(seat, msg.keys);
+      if (cards.length && cards.length === msg.keys.length && game.canPlayOutOfTurn(seat, cards)) applyOutOfTurn(seat, cards);
       return;
     }
     if (blocked() || game.currentPlayerIndex() !== seat) return;
@@ -991,6 +1471,8 @@
     specs.forEach((p, i) => { if (p.bot && specs.some((o) => !o.bot && o.name === p.name)) p.name = 'Bot ' + i; });
     game = E.GameEngine.forTable(specs, store.ruleset, store.level);
     roundRecordedKey = null; store.recordedKey = null; revFlashUntil = 0; revFlashSerial = -1;
+    revEndSerialSeen = -1; roundRevEndCount = 0; roundRevEndCounted = false;
+    winAnnouncedSerial = -1; winBotSerial = -1; winBotSeat = -1; dialTrickSize = ''; guestCrownSeen = -1;
     lan.started = true;
     startAfterExchange();
   }
@@ -1000,8 +1482,8 @@
     clearTimeout(lan.timeout);
     link.onClose = onLanClose;
     keepAwake();
-    if (isGuest()) { lan.link = link; game = null; lan.net.send(link, { t: 'hello', name: store.pseudo }); hide('lan-exchange-codes'); hide('lan-join'); lanText('Connexion au salon…'); return; }
-    if (lan.started || lan.guests.length >= 5) { lan.net.send(link, { t: 'refused' }); return; }
+    if (isGuest()) { lan.link = link; game = null; lan.net.send(link, { t: 'hello', name: store.pseudo, v: APP_VERSION }); hide('lan-exchange-codes'); hide('lan-join'); lanText('Connexion au salon…'); return; }
+    if (lan.started || lan.guests.length >= 5) { lan.net.send(link, { t: 'refused', reason: lan.started ? 'STARTED' : 'FULL' }); return; }
     lan.guests.push({ link, name: '', seat: 0 });
     if (lan.net === window.PRNet) hide('lan-exchange-codes');
     lobby();
@@ -1177,15 +1659,22 @@
     $('btn-settings-close').addEventListener('click', () => goto('game'));
     $('btn-exit').addEventListener('click', () => lan ? askConfirm('Quitter la partie en réseau', 'La connexion sera coupée.', 'Quitter', leaveLan) : askConfirm('Quitter la table', 'La partie en cours est sauvegardée sur cet appareil : vous pourrez la reprendre depuis l’accueil.', 'Quitter la table', () => { if (game && !game.isComplete() && !game.isStalled()) saveStore(); goto('home'); }));
     $('btn-abandon').addEventListener('click', () => askConfirm('Abandonner la partie', 'La partie en cours sera abandonnée. Le cumul local des manches est conservé.', 'Abandonner', () => { store.pending = null; game = null; clearTimers(); saveStore(); goto('home'); }));
-    $('motion-on').addEventListener('click', () => { store.reduceMotion = false; saveStore(); document.body.classList.remove('reduce-motion'); renderSettings(); if (revFlashUntil && Date.now() < revFlashUntil) startRevFlash(revFlashText); });
-    $('motion-reduced').addEventListener('click', () => { store.reduceMotion = true; saveStore(); document.body.classList.add('reduce-motion'); renderSettings(); if (revFlashUntil && Date.now() < revFlashUntil) startRevFlash(revFlashText); });
+    $('motion-on').addEventListener('click', () => { store.reduceMotion = false; saveStore(); document.body.classList.remove('reduce-motion'); syncAudioMotion(); renderSettings(); if (revFlashUntil && Date.now() < revFlashUntil) startRevFlash(revFlashText); });
+    $('motion-reduced').addEventListener('click', () => { store.reduceMotion = true; saveStore(); document.body.classList.add('reduce-motion'); syncAudioMotion(); renderSettings(); if (revFlashUntil && Date.now() < revFlashUntil) startRevFlash(revFlashText); });
+    // Interrupteur « Musique d'ambiance » (défaut activé, persisté dans store.music).
+    $('music-on').addEventListener('click', () => { store.music = true; saveStore(); unlockAudio(); renderSettings(); syncMusicEnabled(); });
+    $('music-off').addEventListener('click', () => { store.music = false; saveStore(); renderSettings(); syncMusicEnabled(); });
+    // Les navigateurs n'autorisent le son qu'après un geste : le premier contact débloque l'audio.
+    document.addEventListener('pointerdown', unlockAudio, { passive: true });
+    document.addEventListener('keydown', unlockAudio);
     $('confirm-cancel').addEventListener('click', closeConfirm);
     $('confirm-ok').addEventListener('click', () => { const cb = confirmCb; closeConfirm(); if (cb) cb(); });
     window.addEventListener('resize', () => { if (screen === 'game') renderTable(); });
     window.addEventListener('orientationchange', () => setTimeout(() => { if (screen === 'game') renderTable(); }, 250));
-    if (motionQuery && motionQuery.addEventListener) motionQuery.addEventListener('change', (e) => { systemReduced = !!e.matches; document.body.classList.toggle('reduce-motion', !motionOn()); if (screen === 'game') renderTable(); });
+    if (motionQuery && motionQuery.addEventListener) motionQuery.addEventListener('change', (e) => { systemReduced = !!e.matches; document.body.classList.toggle('reduce-motion', !motionOn()); syncAudioMotion(); if (screen === 'game') renderTable(); });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden' && game && screen !== 'home') saveStore();
+      refreshMusic();
     });
     window.addEventListener('pagehide', () => { if (game) saveStore(); });
     // Double-tap zoom iOS : autorisé par viewport user-scalable=no ; prévenir le zoom par geste sur la table.
@@ -1196,6 +1685,7 @@
     loadStore();
     if (scoreBoard.history.length) scoreBoard.playersAtTable = scoreBoard.history[scoreBoard.history.length - 1].players;
     document.body.classList.toggle('reduce-motion', !motionOn());
+    syncMusicEnabled();
     buildStar();
     bind();
     bindLan();
@@ -1231,7 +1721,10 @@
     getGame: () => game,
     getScreen: () => screen,
     getStore: () => store,
-    startNewGame, resumePendingGame, goto, playSelected, passTurn, renderTable
+    startNewGame, resumePendingGame, goto, playSelected, passTurn, renderTable,
+    getAudio: () => audio(),
+    getDial: () => ({ live: !!(game && game.isSquareChanceLive()), label: game && game.isSquareChanceLive() ? dialLabel(game.squareChanceRemainingMs()) : '', remaining: game && game.isSquareChanceLive() ? game.squareChanceRemainingMs() : 0 }),
+    applyOutOfTurn, isCrownShowing: () => crownShowing, showCrownNow, dialLabel, APP_VERSION
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

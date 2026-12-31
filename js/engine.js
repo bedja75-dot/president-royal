@@ -1,5 +1,6 @@
-/* Président Royal — moteur web, niveau 2.7.0 (portage du moteur Java code 25 : Classic, Joker & Révolution,
- * règle « quatre ou rien » et fenêtre hors tour de 0,75 s pour la dernière carte / dernière paire d'un carré).
+/* Président Royal — moteur web, niveau 2.8.0 (portage du moteur Java code 26 : Classic, Joker & Révolution,
+ * règle « quatre ou rien », fenêtre hors tour de 1,25 s pour la dernière carte / dernière paire d'un carré
+ * sur horloge monotone, fermeture du pli par le Président finisseur en Joker & Révolution seulement).
  * Module utilisable dans le navigateur (window.PREngine) et dans Node (module.exports).
  * Aucune dépendance, aucun réseau. */
 (function (root) {
@@ -44,8 +45,8 @@
   const BOT_NAMES = ['Le Croupier', 'La Comtesse', 'Le Valet', 'Le Baron', 'La Marquise'];
   const MIN_PLAYER_COUNT = 4;
   const MAX_PLAYER_COUNT = 6;
-  /** Durée de la fenêtre hors tour (code 25 / 2.7.0) : 0,75 s sur horloge monotone. */
-  const SQUARE_WINDOW_MS = 750;
+  /** Durée de la fenêtre hors tour (code 26 / 2.8.0) : 1,25 s sur horloge monotone. Source unique de la durée. */
+  const SQUARE_WINDOW_MS = 1250;
   /** Quatre ou rien : le 2 joué pendant la révolution reste soumis à la contrainte (décision de Fahad). */
   const TWO_CLOSES_IN_REVOLUTION = false;
   function nowMs() {
@@ -354,9 +355,12 @@
       this.complete = false; this.stalled = false; this.roundNumber = 1; this.previousPlacesBySeat = null;
       this.pendingExchangeSeats = []; this.exchangeChoices = {}; this.received = {};
       this.revolution = false; this.revolutionSeat = -1; this.revolutionSerial = 0;
+      // Compteurs d'événements (code 26) : jamais remis à zéro par une nouvelle manche.
+      this.revolutionEndSerial = 0; this.presidentSerial = 0; this.presidentSeat = -1;
       this.fourOrNothingRank = 0;
       this.squareChanceRank = 0; this.squareChanceSize = 0; this.squareChanceTurnSeat = -1;
       this.squareChanceStillOpen = false; this.squareChanceSerial = 0; this.squareChanceDeadline = 0;
+      this._squareClock = null;
       this._dealNewHand();
     }
 
@@ -479,11 +483,28 @@
       return TWO_CLOSES_IN_REVOLUTION && this.revolution && rank === 15;
     }
 
-    // --- Fenêtre hors tour 0,75 s : dernière carte ou dernière paire qui ferme le carré -----------
+    // --- Fenêtre hors tour 1,25 s (code 26) : dernière carte ou dernière paire qui ferme le carré ---
+    /** Durée de la fenêtre (ms) : source unique, 1 250 ms. */
+    squareWindowMs() { return SQUARE_WINDOW_MS; }
+    /** Horloge monotone (ms) de l'échéance ; performance.now() par défaut, remplaçable par les tests. */
+    squareNowMs() { return this._squareClock ? this._squareClock() : nowMs(); }
+    /** Tests uniquement : remplace l'horloge monotone (aucune attente réelle). */
+    setSquareClockForTest(clock) { this._squareClock = typeof clock === 'function' ? clock : null; }
     isSquareChanceOpen() { return this.squareChanceRank !== 0; }
+    /** Échéance monotone (ms) de la fenêtre ouverte, ou 0 si aucune fenêtre n'est ouverte. */
+    squareChanceDeadlineMs() { return this.squareChanceRank !== 0 ? this.squareChanceDeadline : 0; }
+    /** Durée totale annoncée de la fenêtre (ms) : 1 250 ms, ou 0 si aucune fenêtre n'est ouverte. */
+    squareChanceDurationMs() { return this.squareChanceRank !== 0 ? SQUARE_WINDOW_MS : 0; }
+    /** Siège Président désigné dans la manche en cours (place #1), ou -1. */
+    currentPresidentSeat() {
+      for (let seat = 0; seat < this.players.length; seat++) {
+        if (this.players[seat].finishPosition === 1 && this.ranking.indexOf(this.players[seat]) >= 0) return seat;
+      }
+      return this.presidentSeat >= 0 && this.presidentSeat < this.players.length ? this.presidentSeat : -1;
+    }
     squareChanceSeats() {
       const seats = [];
-      if (this.squareChanceRank === 0) return seats;
+      if (!this._squareWindowUnexpired()) return seats;
       for (let seat = 0; seat < this.players.length; seat++) {
         if (!this._isActive(seat)) continue;
         if (this.squareClosingCards(seat) !== null) seats.push(seat);
@@ -491,7 +512,7 @@
       return seats;
     }
     squareClosingCards(seat) {
-      if (this.squareChanceRank === 0 || seat < 0 || seat >= this.players.length || !this._isActive(seat)) return null;
+      if (!this._squareWindowUnexpired() || seat < 0 || seat >= this.players.length || !this._isActive(seat)) return null;
       return closingCardsFromHand(this.players[seat].hand, this.squareChanceRank, this.squareChanceSize);
     }
     _maybeOpenSquareChance(rank) {
@@ -506,7 +527,7 @@
       else return;
       this.squareChanceRank = rank; this.squareChanceSize = need;
       this.squareChanceTurnSeat = this.currentPlayer; this.squareChanceStillOpen = true;
-      this.squareChanceDeadline = nowMs() + SQUARE_WINDOW_MS;
+      this.squareChanceDeadline = this.squareNowMs() + SQUARE_WINDOW_MS;
       if (this.squareChanceSeats().length === 0) { this.clearSquareChance(); return; }
       this.squareChanceSerial++;
     }
@@ -514,15 +535,28 @@
       this.squareChanceRank = 0; this.squareChanceSize = 0; this.squareChanceTurnSeat = -1;
       this.squareChanceStillOpen = false; this.squareChanceDeadline = 0;
     }
-    squareRemainingMs() {
-      if (this.squareChanceRank === 0 || !this.squareChanceStillOpen) return 0;
-      return Math.max(0, this.squareChanceDeadline - nowMs());
+    /**
+     * Temps restant (ms) avant l'expiration, borné à [0, 1 250] ; 0 si aucune fenêtre n'est ouverte.
+     * Si l'échéance est atteinte, la fenêtre est refermée ici (expiration automatique, sans pénalité).
+     */
+    squareChanceRemainingMs() {
+      if (this.squareChanceRank === 0) return 0;
+      const remaining = this.squareChanceDeadline - this.squareNowMs();
+      if (remaining <= 0) { this.clearSquareChance(); return 0; }
+      return Math.min(SQUARE_WINDOW_MS, Math.ceil(remaining));
     }
-    /** Fenêtre encore ouverte : délai de 0,75 s non écoulé, manche en cours, pas d'échange. */
+    /** Alias historique (v5) de squareChanceRemainingMs(). */
+    squareRemainingMs() { return this.squareChanceRemainingMs(); }
+    /** Faux dès que l'échéance monotone est atteinte (expiration automatique, sans pénalité). */
+    _squareWindowUnexpired() {
+      if (this.squareChanceRank === 0) return false;
+      if (this.squareNowMs() < this.squareChanceDeadline) return true;
+      this.clearSquareChance();
+      return false;
+    }
+    /** Fenêtre encore ouverte pour le tour normal : ni jouée ni passée, manche en cours, échéance non atteinte. */
     isSquareChanceLive() {
-      if (this.squareChanceRank === 0 || !this.squareChanceStillOpen || this.complete || this.stalled) return false;
-      if (this.squareChanceDeadline > 0 && nowMs() >= this.squareChanceDeadline) return false;
-      return true;
+      return this.squareChanceStillOpen && !this.complete && !this.stalled && this._squareWindowUnexpired();
     }
     /** Délai écoulé : la fenêtre se ferme sans pénalité, la partie reprend normalement. */
     expireSquareChance() { this.clearSquareChance(); }
@@ -537,7 +571,7 @@
       return Object.keys(wanted).length === 0;
     }
     /**
-     * Pose hors tour de la dernière carte ou de la dernière paire qui ferme le carré (0,75 s).
+     * Pose hors tour de la dernière carte ou de la dernière paire qui ferme le carré (1,25 s).
      * Le carré complète le pli : le pli se ferme aussitôt, en Classic comme en Joker & Révolution,
      * sans basculer la révolution. Le joueur qui a fermé le carré ouvre le pli suivant, sauf s'il est sorti.
      */
@@ -572,10 +606,20 @@
           this.fourOrNothingRank = 0;
         }
       }
-      if (!this.complete) this._closeTrick();
+      // Code 26 : un finisseur hors tour qui devient Président (fin légitime, ni 2 ni joker) ferme le pli
+      // et déclenche la couronne ; le pli est de toute façon fermé par un carré hors tour.
+      let presidentClosedTrick = false;
+      if (!this.complete) {
+        this._closeTrick();
+        presidentClosedTrick = this.ruleset === 'JOKER_REVOLUTION' && finishedNow && !sanctionedFinish && player.finishPosition === 1;
+      }
       this.clearSquareChance();
+      if (finishedNow && !sanctionedFinish && player.finishPosition === 1) {
+        this.presidentSeat = seat;
+        this.presidentSerial++;
+      }
       return { played: true, passed: false, trickClosed: true, playerFinished: finishedNow, roundFinished: this.complete,
-        squareClosed: true, progressiveSquare: true, sanctionedFinish, playedCards: played.slice(), outOfTurn: true };
+        squareClosed: true, progressiveSquare: true, sanctionedFinish, playedCards: played.slice(), outOfTurn: true, presidentClosedTrick };
     }
 
     canPassCurrent() {
@@ -598,6 +642,8 @@
       const previousRank = hadPrevious ? (this.ruleset === 'CLASSIC' ? this.currentPlay[0].rank : effectiveRank(this.currentPlay)) : -1;
       const previousSize = this.currentPlay.length;
       const singleTurnSquare = this.ruleset === 'JOKER_REVOLUTION' && cards.length === 4;
+      let containsJoker = false;
+      for (const card of cards) if (card && card.joker) containsJoker = true;
       let rankCount = 0;
       if (this.ruleset === 'JOKER_REVOLUTION') {
         rankCount = (this.trickRankCounts[eff] || 0) + cards.length;
@@ -631,27 +677,43 @@
           this.fourOrNothingRank = 0;
         }
       }
+      // Code 26 (Joker & Révolution uniquement) : quand un joueur pose ses dernières cartes correctement
+      // (ni un 2, qui en fait le Trou du Cul et laisse la manche continuer ; ni une carte joker) et
+      // devient ainsi Président — dès la première manche — le pli se ferme immédiatement, aucune
+      // fenêtre hors tour ne s'ouvre, et le prochain siège actif +1 (sens horaire, sortis sautés)
+      // ouvre le pli suivant. La Révolution n'inverse jamais le sens du tour. En Classic, rien ne change.
+      // Seul le finisseur qui DEVIENT Président (place #1) ferme le pli.
+      const presidentClosedTrick = this.ruleset === 'JOKER_REVOLUTION' && finishedNow && !sanctionedFinish
+        && !containsJoker && !this.complete && player.finishPosition === 1;
       if (!this.complete && variantClose) {
         if (singleTurnSquare) {
           this.revolution = !beforeRevolution;
           if (this.revolution) { this.revolutionSeat = this.currentPlayer; this.revolutionSerial++; }
-          else this.revolutionSeat = -1;
+          else { this.revolutionSeat = -1; this.revolutionEndSerial++; }
         }
         if (this.currentPlay.length > 0) this._closeTrick();
+      } else if (presidentClosedTrick) {
+        // Le finisseur est sorti : _closeTrick choisit _nextActive(trickOwner), prochain actif +1 horaire.
+        this._closeTrick();
       }
-      if (!this.complete && !variantClose) this.currentPlayer = this._nextActive(this.currentPlayer);
+      if (!this.complete && !variantClose && !presidentClosedTrick) this.currentPlayer = this._nextActive(this.currentPlayer);
       // Quatre ou rien : la contrainte naît quand le coup non fermant répète exactement le rang effectif
       // et la taille du coup précédent (joker copiant ce rang compris). Une passe ou une fermeture l'efface.
-      if (this.ruleset === 'CLASSIC' || this.complete || variantClose) {
+      if (this.ruleset === 'CLASSIC' || this.complete || variantClose || presidentClosedTrick) {
         this.fourOrNothingRank = 0;
       } else if (hadPrevious && previousSize === cards.length && previousRank === eff && !this.closesForConstraint(eff)) {
         this.fourOrNothingRank = eff;
       } else {
         this.fourOrNothingRank = 0;
       }
-      if (!this.complete && !variantClose) this._maybeOpenSquareChance(eff);
-      return { played: true, passed: false, trickClosed: variantClose, playerFinished: finishedNow, roundFinished: this.complete,
-        squareClosed, progressiveSquare, sanctionedFinish, playedCards: cards.slice(), outOfTurn: false };
+      if (!this.complete && !variantClose && !presidentClosedTrick) this._maybeOpenSquareChance(eff);
+      // Président désigné : le finisseur légitime (non sanctionné) qui vient d'obtenir la place #1.
+      if (finishedNow && !sanctionedFinish && player.finishPosition === 1) {
+        this.presidentSeat = this.players.indexOf(player);
+        this.presidentSerial++;
+      }
+      return { played: true, passed: false, trickClosed: variantClose || presidentClosedTrick, playerFinished: finishedNow, roundFinished: this.complete,
+        squareClosed, progressiveSquare, sanctionedFinish, playedCards: cards.slice(), outOfTurn: false, presidentClosedTrick };
     }
 
     passCurrent() {
@@ -954,17 +1016,17 @@
     const name = !currentName ? 'Le joueur suivant' : currentName;
     return 'Quatre ou rien : ' + name + ' doit jouer ' + label + ' ou passer.';
   }
-  /** Consigne personnelle quand le joueur local détient la combinaison qui ferme le carré (0,75 s). */
+  /** Consigne personnelle quand le joueur local détient la combinaison qui ferme le carré (1,25 s). */
   function squareLocalMessage(closing, localTurn) {
     if (!closing || closing.length === 0) return '';
     const cards = joinCards(closing);
     const pair = closing.length === 2;
-    if (localTurn) return 'Carré : posez ' + cards + (pair ? ' (dernière paire)' : ' (dernière carte)') + ' dans les 0,75 s.';
-    return 'Hors tour : posez ' + cards + ' pour fermer le carré (0,75 s).';
+    if (localTurn) return 'Carré : posez ' + cards + (pair ? ' (dernière paire)' : ' (dernière carte)') + ' dans les 1,25 s.';
+    return 'Hors tour : posez ' + cards + ' pour fermer le carré (1,25 s).';
   }
   function squareOpenMessage(size) {
-    return size === 2 ? 'Carré ouvert : une dernière paire peut le fermer hors tour (0,75 s).'
-      : 'Carré ouvert : une dernière carte peut le fermer hors tour (0,75 s).';
+    return size === 2 ? 'Carré ouvert : une dernière paire peut le fermer hors tour (1,25 s).'
+      : 'Carré ouvert : une dernière carte peut le fermer hors tour (1,25 s).';
   }
   /** Message d'une pose hors tour (carré fermé par un autre joueur que celui dont c'était le tour). */
   function outOfTurnMessage(game, actorSeat, result) {
@@ -1017,6 +1079,9 @@
     } else if (result.squareClosed) {
       tail = 'Carré : le pli est fermé' + (game.revolution ? ' et la révolution est activée.' : ' et la révolution prend fin.')
         + (sameActor ? ' Vous ouvrez le suivant.' : ' ' + leader + ' ouvre le suivant.');
+    } else if (result.presidentClosedTrick) {
+      // Code 26, Joker & Révolution uniquement : le finisseur légitime devient Président et ferme le pli.
+      tail = 'Président : le pli est fermé' + (sameActor ? ', vous ouvrez le suivant.' : '. ' + leader + ' ouvre le suivant.');
     } else {
       let rank = -1;
       for (const card of result.playedCards) if (card && !card.joker) { rank = card.rank; break; }
@@ -1188,10 +1253,10 @@
         for (const c of cards) if (c.joker) replacements[c.jokerId] = label;
       }
     }
-    // Fenêtre hors tour 0,75 s : la sélection est exactement la dernière carte (ou paire) qui ferme le carré.
+    // Fenêtre hors tour 1,25 s : la sélection est exactement la dernière carte (ou paire) qui ferme le carré.
     if (outOfTurnSquare && validCombination) {
       const subject = describeNatural(cards, count, effRank);
-      return { line: subject + ' · ferme le carré hors tour (0,75 s)', announcement: subject + '. Ferme le carré hors tour, dans les 0,75 seconde.',
+      return { line: subject + ' · ferme le carré hors tour (1,25 s)', announcement: subject + '. Ferme le carré hors tour, dans les 1,25 seconde.',
         playable: true, jokerOnly: false, validCombination: true, effectiveRank: effRank, combinationName: comboName, jokerReplacements: replacements };
     }
     let beatsNow = false, refusal = '';
@@ -1308,6 +1373,7 @@
       passed: g.passedSeats.slice(), trickRankCounts: Object.assign({}, g.trickRankCounts), trickOwner: g.trickOwner,
       currentPlayer: g.currentPlayer, tricksCompleted: g.tricksCompleted, cardsPlayed: g.cardsPlayed,
       complete: g.complete, stalled: g.stalled, revolution: g.revolution, revolutionSeat: g.revolutionSeat, revolutionSerial: g.revolutionSerial,
+      revolutionEndSerial: g.revolutionEndSerial || 0, presidentSerial: g.presidentSerial || 0, presidentSeat: g.presidentSeat == null ? -1 : g.presidentSeat,
       publicNaturals: g.publicPlayedNaturals.map((b) => (b ? 1 : 0)).join(''), publicJokers: g.publicPlayedJokers.map((b) => (b ? 1 : 0)).join(''),
       previousPlaces: g.previousPlacesBySeat ? g.previousPlacesBySeat.slice() : null,
       penalized: g.penalizedFinishers.map((p) => g.players.indexOf(p)),
@@ -1326,6 +1392,10 @@
       g.trickRankCounts = Object.assign({}, s.trickRankCounts || {});
       g.trickOwner = s.trickOwner; g.currentPlayer = s.currentPlayer; g.tricksCompleted = s.tricksCompleted || 0; g.cardsPlayed = s.cardsPlayed || 0;
       g.complete = !!s.complete; g.stalled = !!s.stalled; g.revolution = !!s.revolution; g.revolutionSeat = s.revolutionSeat == null ? -1 : s.revolutionSeat; g.revolutionSerial = s.revolutionSerial || 0;
+      // Code 26 : compteurs d'événements (absents des sauvegardes v5 → 0 / 0 / -1).
+      g.revolutionEndSerial = Math.max(0, Number(s.revolutionEndSerial) || 0);
+      g.presidentSerial = Math.max(0, Number(s.presidentSerial) || 0);
+      g.presidentSeat = Number.isInteger(s.presidentSeat) && s.presidentSeat >= -1 && s.presidentSeat < g.players.length ? s.presidentSeat : -1;
       g.publicPlayedNaturals = String(s.publicNaturals || '').split('').map((c) => c === '1');
       while (g.publicPlayedNaturals.length < 64) g.publicPlayedNaturals.push(false);
       g.publicPlayedJokers = String(s.publicJokers || '').split('').map((c) => c === '1');
@@ -1342,8 +1412,9 @@
         if (constraint < 3 || constraint > 15 || effectiveRank(g.currentPlay) !== constraint) constraint = 0;
       }
       g.fourOrNothingRank = constraint;
-      // Fenêtre hors tour 0,75 s : relue si cohérente avec le pli sauvegardé ; le délai restant n'est pas
-      // conservé dans la sauvegarde locale (une reprise rouvre au plus le temps restant réel du moteur).
+      // Fenêtre hors tour 1,25 s (code 26) : relue si cohérente avec le pli sauvegardé ; une fenêtre relue
+      // après recréation/redémarrage repart pour une durée pleine de 1 250 ms sur l'horloge courante
+      // (aucune échéance absolue n'est sauvegardée).
       g.clearSquareChance();
       g.squareChanceSerial = Math.max(0, Number(s.squareChanceSerial) || 0);
       const chanceRank = Number(s.squareChanceRank) || 0, chanceSize = Number(s.squareChanceSize) || 0;
@@ -1357,7 +1428,8 @@
         if (consistent) {
           g.squareChanceRank = chanceRank; g.squareChanceSize = chanceSize;
           g.squareChanceTurnSeat = g.currentPlayer; g.squareChanceStillOpen = true;
-          g.squareChanceDeadline = 0; // sans échéance : la fenêtre relue se ferme à la reprise (expireSquareChance)
+          g.squareChanceDeadline = g.squareNowMs() + SQUARE_WINDOW_MS;
+          if (g.squareChanceSeats().length === 0) g.clearSquareChance();
         }
       }
       return g;

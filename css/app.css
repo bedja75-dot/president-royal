@@ -264,3 +264,35 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
   .actions .btn{min-height:46px;font-size:13.5px}
   .revflash{height:54px}
 }
+
+/* ================= Code 26 (2.8.0) : décompte hors tour 1,25 s, couronne, siège actif ================= */
+/* --- Décompte : anneau doré dégressif + pastille « 1,2 s » … « 0,1 s » --- */
+.dial-layer{position:absolute;inset:0;z-index:6;pointer-events:none}
+.dial-trick{position:absolute;border-radius:12px}
+.dial-trick .dial-ring-rect{position:absolute;left:0;top:0;overflow:visible;display:block}
+.dial-trick .dial-badge{position:absolute;right:-3px;top:-7px}
+.hand .cardbtn .dial-ring{position:absolute;left:50%;top:50%;width:calc(100% + 10px);height:calc(100% + 10px);transform:translate(-50%,-50%);pointer-events:none;overflow:visible;z-index:2;filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}
+.dial-badge{display:inline-block;min-width:30px;height:15px;line-height:13px;padding:0 3px;box-sizing:border-box;border-radius:5px;background:rgba(16,11,12,.9);border:1px solid #D9B56B;color:#F2D797;font-family:'Manrope',sans-serif;font-weight:800;font-size:10px;letter-spacing:.01em;text-align:center;white-space:nowrap;text-shadow:0 1px 1px rgba(0,0,0,.85);box-shadow:0 1px 4px rgba(0,0,0,.65)}
+.hand .cardbtn .dial-badge{position:absolute;right:-4px;top:-6px;z-index:3;pointer-events:none}
+.hand .cardbtn.eligible .cardface{box-shadow:0 0 0 1.5px rgba(242,215,151,.85),0 2px 5px rgba(0,0,0,.55)}
+.hand .cardbtn.dial-fade .dial-ring,.hand .cardbtn.dial-fade .dial-badge,.dial-layer.dial-fade .dial-trick{opacity:0 !important;transition:opacity .12s linear}
+.reduce-motion .hand .cardbtn.eligible .cardface{box-shadow:0 0 0 1.5px rgba(242,215,151,.6),0 2px 5px rgba(0,0,0,.55)}
+/* --- Couronne « PRÉSIDENT COURONNÉ » (Classic et Joker & Révolution) --- */
+.crown{position:absolute;z-index:10;pointer-events:none;opacity:0;transform:scale(.94);transition:opacity .16s ease-out,transform .16s ease-out}
+.crown.show{opacity:1;transform:scale(1)}
+.crown .ptr{position:absolute;left:var(--ptr-x,50%);width:0;height:0;transform:translateX(-50%);filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+.crown.below .ptr{top:-7px;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:8px solid #F2D797}
+.crown.above .ptr{bottom:-7px;border-left:7px solid transparent;border-right:7px solid transparent;border-top:8px solid #F2D797}
+.crown .plate{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 14px 7px;border-radius:14px;background:rgba(16,11,12,.94);border:1px solid rgba(217,181,107,.9);box-shadow:0 0 0 1px rgba(0,0,0,.55),0 6px 18px rgba(0,0,0,.6),0 0 22px rgba(217,181,107,.35);transform-origin:50% 50%}
+.crown.show .plate{animation:crown-breathe 1.2s ease-in-out .16s infinite}
+.crown .crown-svg{width:32px;height:24px;display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}
+.crown .crown-title{font-family:var(--serif);font-weight:700;font-size:12.5px;letter-spacing:.06em;color:var(--or-clair);white-space:nowrap;text-shadow:0 1px 0 rgba(0,0,0,.75);line-height:1.15}
+.crown .crown-name{font-family:var(--sans);font-weight:600;font-size:11px;color:var(--ivoire);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+@keyframes crown-breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}
+.reduce-motion .crown{transition:none}
+.reduce-motion .crown.show .plate{animation:none}
+/* --- Finition §2.A : anneau doré du siège qui joue (nom mis en avant, respiration lente) --- */
+.seat.active{box-shadow:0 0 0 2.5px var(--or-clair),0 0 16px rgba(242,215,151,.55),0 0 30px rgba(217,181,107,.32),0 4px 12px rgba(0,0,0,.5);animation:seat-pulse 2.4s ease-in-out infinite}
+.seat.active .name{color:#FFFDF7;font-weight:800}
+@keyframes seat-pulse{0%,100%{box-shadow:0 0 0 2.5px var(--or-clair),0 0 14px rgba(242,215,151,.45),0 0 26px rgba(217,181,107,.26),0 4px 12px rgba(0,0,0,.5)}50%{box-shadow:0 0 0 2.5px #FFF3D0,0 0 22px rgba(242,215,151,.7),0 0 40px rgba(217,181,107,.42),0 4px 12px rgba(0,0,0,.5)}}
+.reduce-motion .seat.active{animation:none}
