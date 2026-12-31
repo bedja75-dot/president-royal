@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#070506">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Président Royal">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="Président Royal : jeu de cartes hors ligne contre des bots, Classic et Joker &amp; Révolution, 4 à 6 joueurs.">
+<title>Président Royal</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231B080C' stroke='%23D9B56B' stroke-width='3'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23F2D797' font-family='Georgia,serif' font-weight='700'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ====================== ACCUEIL ====================== -->
+  <section id="screen-home" class="screen" aria-label="Accueil">
+    <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+    <div class="page">
+      <div class="page-inner">
+        <div class="brand">
+          <div class="crest" aria-hidden="true">R</div>
+          <div><h1>PRÉSIDENT ROYAL</h1><small>Votre table, hors ligne</small></div>
+        </div>
+
+        <div id="resume-card" class="rule hidden" role="status">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="dot" style="width:8px;height:8px;border-radius:50%;background:var(--or-clair);display:inline-block"></span><span id="resume-text" style="font-weight:700;color:var(--or-clair)"></span></div>
+          <div class="row">
+            <button id="btn-resume" class="btn primary small" type="button">Reprendre la partie</button>
+            <button id="btn-new-game" class="btn secondary small" type="button">Nouvelle partie</button>
+          </div>
+        </div>
+
+        <div class="group-label">Mode de jeu</div>
+        <div class="seg two" role="group" aria-label="Mode de jeu">
+          <button class="seg-btn" id="mode-classic" data-ruleset="CLASSIC" aria-pressed="true" type="button">Classic</button>
+          <button class="seg-btn" id="mode-joker" data-ruleset="JOKER_REVOLUTION" aria-pressed="false" type="button">Joker &amp; Révolution</button>
+        </div>
+
+        <div class="group-label">Niveau des bots</div>
+        <div class="seg two" role="group" aria-label="Niveau des bots">
+          <button class="seg-btn" data-level="FACILE" aria-pressed="false" type="button">Facile</button>
+          <button class="seg-btn" data-level="MOYEN" aria-pressed="true" type="button">Moyen</button>
+          <button class="seg-btn" data-level="DIFFICILE" aria-pressed="false" type="button">Difficile</button>
+          <button class="seg-btn" data-level="IMPOSSIBLE" aria-pressed="false" type="button">Impossible</button>
+        </div>
+
+        <div class="group-label">Joueurs</div>
+        <div class="seg three" role="group" aria-label="Nombre de joueurs">
+          <button class="seg-btn" data-count="4" aria-pressed="true" type="button">4</button>
+          <button class="seg-btn" data-count="5" aria-pressed="false" type="button">5</button>
+          <button class="seg-btn" data-count="6" aria-pressed="false" type="button">6</button>
+        </div>
+
+        <div class="field">
+          <label class="group-label" for="pseudo">Votre pseudo</label>
+          <input id="pseudo" name="pseudo" type="text" maxlength="16" autocomplete="nickname" autocapitalize="words" spellcheck="false" placeholder="Joueur" value="Joueur">
+        </div>
+
+        <button id="btn-play" class="btn primary" type="button">Jouer</button>
+        <button id="btn-lan" class="btn secondary" type="button">Jouer à plusieurs en Wi-Fi</button>
+        <div class="row">
+          <button id="btn-rules" class="btn ghost" type="button">Règles</button>
+          <button id="btn-ranking" class="btn ghost" type="button">Classement</button>
+        </div>
+        <p class="note" style="text-align:center;margin:2px 0 0">Solo contre des bots sur cet appareil, ou jusqu’à 6 téléphones sur le même Wi-Fi. Aucun compte, aucune publicité.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================== TABLE ====================== -->
+  <section id="screen-game" class="screen hidden" aria-label="Table de jeu">
+    <div class="topbar">
+      <div class="crest" aria-hidden="true">R</div>
+      <div class="title">PRÉSIDENT ROYAL</div>
+      <div class="chip" id="round-chip"><span class="dot" aria-hidden="true"></span><span id="round-chip-text">Manche 1 · Classic</span></div>
+      <button id="btn-menu" class="icon-btn" type="button" aria-label="Réglages de la table">⚙</button>
+    </div>
+    <div class="board" id="board">
+      <div class="oval" id="oval" aria-hidden="true">
+        <svg class="star" id="star" viewBox="-50 -50 100 100" aria-hidden="true"></svg>
+        <div class="felt"></div>
+      </div>
+      <div class="seats" id="seats"></div>
+      <div class="center" id="center">
+        <div class="caption" id="center-caption"></div>
+        <div class="trick" id="trick"></div>
+        <div class="empty hidden" id="empty-label">PLI LIBRE</div>
+        <div class="meta" id="trick-meta"></div>
+      </div>
+      <div class="revbox hidden" id="revbox" aria-hidden="true"><div class="frame">RÉVOLUTION</div><div class="sub">Ordre inversé · le 3 ferme le pli</div></div>
+      <div class="revflash hidden" id="revflash" aria-hidden="true"><div class="track" id="revflash-track"></div></div>
+      <div class="dealing hidden" id="dealing"><div class="box" id="dealing-text">Distribution du paquet…</div></div>
+      <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+    </div>
+    <div class="handbar">
+      <div class="statusline"><span class="dot" aria-hidden="true"></span><span class="txt" id="status-text"></span></div>
+      <div class="handlabel"><span id="hand-label">VOTRE MAIN</span><span id="hand-count"></span></div>
+      <div class="hand" id="hand" role="group" aria-label="Votre main"></div>
+      <div class="actions" id="actions">
+        <button id="btn-play-cards" class="btn primary" type="button" disabled>JOUER</button>
+        <button id="btn-pass" class="btn secondary" type="button" disabled>PASSER</button>
+        <button id="btn-exit" class="btn secondary icon" type="button" aria-label="Quitter la table">⏻</button>
+      </div>
+    </div>
+    <div class="sr-only" aria-live="polite" id="live"></div>
+  </section>
+
+  <!-- ====================== ÉCHANGE ====================== -->
+  <section id="screen-exchange" class="screen hidden" aria-label="Échange des rangs">
+    <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+    <div class="page">
+      <div class="page-inner">
+        <div class="brand"><div class="crest" aria-hidden="true">R</div><div><h1>Échange des rangs</h1><small id="ex-sub">Manche 2 · choix des cartes rendues</small></div></div>
+        <div class="exch-card">
+          <div class="received-row" id="ex-received"></div>
+          <div class="exch-msg" id="ex-msg"></div>
+        </div>
+        <div class="handlabel"><span id="ex-hand-label">VOTRE MAIN</span><span id="ex-pick"></span></div>
+        <div class="hand exch-hand" id="ex-hand" role="group" aria-label="Votre main"></div>
+        <button id="btn-exchange" class="btn primary" type="button" disabled>Confirmer l’échange</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================== FIN DE MANCHE ====================== -->
+  <section id="screen-result" class="screen hidden" aria-label="Fin de manche">
+    <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+    <div class="page">
+      <div class="page-inner">
+        <div class="exch-card" id="res-hero">
+          <div class="caps" id="res-kicker" style="color:var(--or);font-size:10.5px">Manche 1 terminée</div>
+          <h2 class="serif" id="res-title" style="margin:0;font-size:23px;color:var(--or-clair);text-align:center;font-weight:600">Manche terminée</h2>
+          <div id="res-sub" style="font-size:12.5px;color:#D5C7BB;text-align:center"></div>
+          <div id="res-note" style="font-size:11.5px;color:#D5C7BB;text-align:center"></div>
+        </div>
+        <div id="res-rows" style="display:flex;flex-direction:column;gap:8px"></div>
+        <div class="note" id="res-legend" style="text-align:center">Barème : Président +2 · Vice-président +1 · Citoyen 0 · Vice-trou du Cul −1 · Trou du Cul −2. Le classement reste local.</div>
+        <button id="btn-replay" class="btn primary" type="button">Rejouer la manche</button>
+        <button id="btn-home" class="btn secondary" type="button">Retour aux modes</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================== CLASSEMENT ====================== -->
+  <section id="screen-ranking" class="screen hidden" aria-label="Classement">
+    <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+    <div class="page">
+      <div class="page-inner">
+        <div class="page-head"><button class="icon-btn" type="button" data-back="home" aria-label="Retour">‹</button><h2>Classement</h2></div>
+        <div class="caps" id="rank-kicker" style="color:var(--or);font-size:10.5px">Aucune manche enregistrée</div>
+        <div class="serif" style="font-size:24px;font-weight:600">La hiérarchie de la table</div>
+        <div class="note" id="rank-sub">Aucune manche enregistrée pour l’instant.</div>
+        <div id="rank-rows" style="display:flex;flex-direction:column;gap:8px"></div>
+        <div class="note" style="text-align:center">Le classement reste local : aucun score n’est publié ni enregistré en ligne.</div>
+        <button id="btn-reset-scores" class="btn ghost small" type="button">Remettre le cumul à zéro</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================== RÈGLES ====================== -->
+  <section id="screen-rules" class="screen hidden" aria-label="Règles">
+    <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+    <div class="page">
+      <div class="page-inner">
+        <div class="page-head"><button class="icon-btn" type="button" data-back="home" aria-label="Retour">‹</button><h2>Règles</h2></div>
+        <div class="caps" style="color:var(--or);font-size:10.5px">Joker &amp; Révolution</div>
+        <div class="serif" style="font-size:23px;font-weight:600">Joker &amp; Révolution</div>
+        <div class="note">Variante distincte · manches successives</div>
+        <div id="rules-joker" style="display:flex;flex-direction:column;gap:8px"></div>
+        <div class="hr"></div>
+        <div class="caps" style="color:var(--or);font-size:10.5px">Président classique</div>
+        <div class="serif" style="font-size:23px;font-weight:600">Président classique</div>
+        <div class="note">Règles déterministes de la V1</div>
+        <div id="rules-classic" style="display:flex;flex-direction:column;gap:8px"></div>
+        <button class="btn secondary" type="button" data-back="home">Retour aux modes</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================== RÉGLAGES (PENDANT UNE PARTIE) ====================== -->
+  <section id="screen-settings" class="screen hidden" aria-label="Réglages de la table">
+    <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+    <div class="page">
+      <div class="page-inner">
+        <div class="page-head"><button class="icon-btn" type="button" data-back="game" aria-label="Retour à la table">‹</button><h2>Réglages de la table</h2></div>
+        <div class="rule" id="settings-info"></div>
+        <div class="group-label">Mouvement</div>
+        <div class="seg two" role="group" aria-label="Mouvement">
+          <button class="seg-btn" id="motion-on" aria-pressed="true" type="button">Animations</button>
+          <button class="seg-btn" id="motion-reduced" aria-pressed="false" type="button">Mouvement réduit</button>
+        </div>
+        <div class="note">Le mouvement réduit fige le bandeau Révolution (message affiché 3 secondes sans défilement) et supprime le reflet des moulures et les délais de pose.</div>
+        <div class="hr"></div>
+        <div class="group-label">Cumul local</div>
+        <div class="note" id="settings-scores"></div>
+        <button id="btn-reset-scores-game" class="btn ghost small" type="button">Remettre le cumul à zéro</button>
+        <div class="hr"></div>
+        <button id="btn-abandon" class="btn secondary small" type="button">Abandonner la partie en cours</button>
+        <button id="btn-settings-close" class="btn primary" type="button">Fermer</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================== CONFIRMATION ====================== -->
+  <div id="confirm" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title" style="z-index:30;background:rgba(4,2,3,.82);display:flex;align-items:center;justify-content:center;padding:20px">
+    <div class="exch-card" style="max-width:400px;width:100%;padding:18px 16px;background:linear-gradient(180deg,#1D1215,#100B0C)">
+      <h3 id="confirm-title" class="serif">Confirmation</h3>
+      <div class="exch-msg" id="confirm-text"></div>
+      <div class="row" style="width:100%">
+        <button id="confirm-cancel" class="btn secondary small" type="button">Annuler</button>
+        <button id="confirm-ok" class="btn primary small" type="button">Confirmer</button>
+      </div>
+    </div>
+  </div>
+
+
+<section id="screen-lan" class="screen hidden" aria-label="Jouer à plusieurs en Wi-Fi">
+  <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+  <div class="page"><div class="page-inner">
+    <div class="brand"><div class="crest" aria-hidden="true">R</div><div><h1>Jouer en Wi-Fi</h1><small>L’hôte choisit mode et joueurs à l’accueil</small></div></div>
+    <p class="note" id="lan-status" role="status"></p>
+    <div id="lan-choice" style="display:flex;flex-direction:column;gap:10px">
+      <button id="lan-host" class="btn primary" type="button">Créer un salon</button>
+      <button id="lan-guest" class="btn secondary" type="button">Rejoindre un salon</button>
+      <label class="note"><input type="checkbox" id="lan-stun"> Aide par Internet, à cocher sur tous les téléphones seulement si la connexion échoue (un serveur Google voit alors votre adresse IP)</label>
+    </div>
+    <div id="lan-host-panel" style="display:flex;flex-direction:column;gap:10px">
+      <div id="lan-summary" class="rule" role="status"></div>
+      <div id="lan-slots" style="display:flex;flex-direction:column;gap:10px"></div>
+      <button id="lan-add" class="btn secondary" type="button">Ajouter un invité</button>
+    </div>
+    <div id="lan-guest-panel" style="display:flex;flex-direction:column;gap:10px">
+      <div id="lan-mine" style="display:flex;flex-direction:column;gap:8px">
+        <label class="group-label" for="lan-out">Votre réponse à renvoyer à l’hôte</label>
+        <textarea id="lan-out" rows="4" readonly autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:16px;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4)"></textarea>
+        <div class="row"><button id="lan-copy" class="btn secondary small" type="button">Copier</button><button id="lan-share" class="btn secondary small" type="button">Partager</button></div>
+      </div>
+      <div id="lan-guest-in" style="display:flex;flex-direction:column;gap:8px">
+        <label class="group-label" for="lan-in" id="lan-in-label">Collez ici l’invitation de l’hôte</label>
+        <textarea id="lan-in" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:16px;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4)"></textarea>
+        <button id="lan-ok" class="btn primary" type="button">Valider</button>
+      </div>
+    </div>
+    <button id="lan-start" class="btn primary" type="button">Lancer la partie</button>
+    <button id="lan-back" class="btn ghost" type="button">Retour</button>
+  </div></div>
+</section>
+</div>
+<script src="js/engine.js"></script>
+<script src="js/net.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
