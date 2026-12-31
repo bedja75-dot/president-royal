@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Président Royal">
 <meta name="format-detection" content="telephone=no">
-<meta name="description" content="Président Royal : jeu de cartes hors ligne contre des bots, Classic et Joker &amp; Révolution, 4 à 6 joueurs.">
+<meta name="description" content="Président Royal : jeu de cartes Classic et Joker &amp; Révolution, 4 à 6 joueurs, solo contre des bots et sans Internet, ou salon en ligne avec Internet.">
 <title>Président Royal</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231B080C' stroke='%23D9B56B' stroke-width='3'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23F2D797' font-family='Georgia,serif' font-weight='700'%3ER%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/app.css">
@@ -25,7 +25,7 @@
       <div class="page-inner">
         <div class="brand">
           <div class="crest" aria-hidden="true">R</div>
-          <div><h1>PRÉSIDENT ROYAL</h1><small>Votre table, hors ligne</small></div>
+          <div><h1>PRÉSIDENT ROYAL</h1><small>Solo et Wi-Fi sans Internet, ou salon en ligne avec Internet</small></div>
         </div>
 
         <div id="resume-card" class="rule hidden" role="status">
@@ -63,12 +63,12 @@
         </div>
 
         <button id="btn-play" class="btn primary" type="button">Jouer</button>
-        <button id="btn-lan" class="btn secondary" type="button">Jouer à plusieurs en Wi-Fi</button>
+        <button id="btn-lan" class="btn secondary" type="button">Jouer avec des amis</button>
         <div class="row">
           <button id="btn-rules" class="btn ghost" type="button">Règles</button>
           <button id="btn-ranking" class="btn ghost" type="button">Classement</button>
         </div>
-        <p class="note" style="text-align:center;margin:2px 0 0">Solo contre des bots sur cet appareil, ou jusqu’à 6 téléphones sur le même Wi-Fi. Aucun compte, aucune publicité.</p>
+        <p class="note" style="text-align:center;margin:2px 0 0">Partie solo contre des bots, sur cet appareil. Aucun compte, aucune publicité.</p>
       </div>
     </div>
   </section>
@@ -220,32 +220,36 @@
   </div>
 
 
-<section id="screen-lan" class="screen hidden" aria-label="Jouer à plusieurs en Wi-Fi">
-  <div class="corners" aria-hidden="true"><span class="corner tl"><i></i></span><span class="corner tr"><i></i></span><span class="corner bl"><i></i></span><span class="corner br"><i></i></span></div>
+<section id="screen-lan" class="screen hidden" aria-label="Jouer avec des amis : salon en ligne jusqu’à 6 joueurs ou Wi-Fi sans Internet à 2 joueurs">
   <div class="page"><div class="page-inner">
-    <div class="brand"><div class="crest" aria-hidden="true">R</div><div><h1>Jouer en Wi-Fi</h1><small>L’hôte choisit mode et joueurs à l’accueil</small></div></div>
+    <div class="brand"><div class="crest" aria-hidden="true">R</div><div><h1>Avec des amis</h1><small>L’hôte choisit mode et joueurs à l’accueil</small></div></div>
     <p class="note" id="lan-status" role="status"></p>
     <div id="lan-choice" style="display:flex;flex-direction:column;gap:10px">
-      <button id="lan-host" class="btn primary" type="button">Créer un salon</button>
-      <button id="lan-guest" class="btn secondary" type="button">Rejoindre un salon</button>
-      <label class="note"><input type="checkbox" id="lan-stun"> Aide par Internet, à cocher sur tous les téléphones seulement si la connexion échoue (un serveur Google voit alors votre adresse IP)</label>
+      <button id="lan-online" class="btn primary" type="button">En ligne : créer un salon (6 max.)</button>
+      <p class="note">Salon en ligne : Internet est nécessaire sur chaque téléphone, avec jusqu’à 6 joueurs (hôte compris). La mise en relation passe par le serveur public gratuit de PeerJS ; si la liaison directe entre téléphones échoue, le trafic peut passer par ses serveurs relais (un serveur STUN de Google peut aussi être utilisé).</p>
+      <button id="lan-host" class="btn secondary" type="button">Wi-Fi sans Internet : créer (2 joueurs)</button>
+      <button id="lan-guest" class="btn secondary" type="button">Wi-Fi sans Internet : rejoindre</button>
+      <p class="note">Wi-Fi sans Internet : 2 joueurs seulement, par code à copier-coller. Aucun service extérieur n’est utilisé.</p>
     </div>
-    <div id="lan-host-panel" style="display:flex;flex-direction:column;gap:10px">
-      <div id="lan-summary" class="rule" role="status"></div>
-      <div id="lan-slots" style="display:flex;flex-direction:column;gap:10px"></div>
-      <button id="lan-add" class="btn secondary" type="button">Ajouter un invité</button>
+    <div id="lan-invite" style="display:flex;flex-direction:column;gap:10px">
+      <div id="lan-qr" style="width:min(100%,260px);align-self:center;background:#fff;border-radius:12px;overflow:hidden" aria-label="QR code du salon"></div>
+      <input id="lan-url" readonly style="font-size:16px;width:100%;box-sizing:border-box;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4)">
+      <button id="lan-send" class="btn secondary" type="button">Partager le lien</button>
     </div>
-    <div id="lan-guest-panel" style="display:flex;flex-direction:column;gap:10px">
+    <div id="lan-join" style="display:flex;flex-direction:column;gap:10px">
+      <input id="lan-name" maxlength="16" aria-label="Votre pseudo" style="font-size:16px;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4)">
+      <button id="lan-join-ok" class="btn primary" type="button">Rejoindre</button>
+    </div>
+    <div id="lan-exchange-codes" style="display:flex;flex-direction:column;gap:10px">
       <div id="lan-mine" style="display:flex;flex-direction:column;gap:8px">
-        <label class="group-label" for="lan-out">Votre réponse à renvoyer à l’hôte</label>
-        <textarea id="lan-out" rows="4" readonly autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:16px;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4)"></textarea>
+        <label class="group-label" for="lan-out">Votre code à envoyer</label>
+        <textarea id="lan-out" rows="4" readonly style="width:100%;box-sizing:border-box;font-size:16px;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4)"></textarea>
         <div class="row"><button id="lan-copy" class="btn secondary small" type="button">Copier</button><button id="lan-share" class="btn secondary small" type="button">Partager</button></div>
       </div>
-      <div id="lan-guest-in" style="display:flex;flex-direction:column;gap:8px">
-        <label class="group-label" for="lan-in" id="lan-in-label">Collez ici l’invitation de l’hôte</label>
-        <textarea id="lan-in" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:16px;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4)"></textarea>
-        <button id="lan-ok" class="btn primary" type="button">Valider</button>
-      </div>
+      <label class="note"><input type="checkbox" id="lan-stun"> Wi-Fi sans Internet uniquement : si la connexion échoue, cocher cette case sur les deux téléphones (elle autorise l’aide d’un serveur public Google, qui voit alors votre adresse IP)</label>
+      <label class="group-label" for="lan-in" id="lan-in-label">Code reçu</label>
+      <textarea id="lan-in" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:16px;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4)"></textarea>
+      <button id="lan-ok" class="btn primary" type="button">Valider</button>
     </div>
     <button id="lan-start" class="btn primary" type="button">Lancer la partie</button>
     <button id="lan-back" class="btn ghost" type="button">Retour</button>
@@ -254,6 +258,9 @@
 </div>
 <script src="js/engine.js"></script>
 <script src="js/net.js"></script>
+<script src="js/peerjs.min.js"></script>
+<script src="js/qrcode.js"></script>
+<script src="js/online.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

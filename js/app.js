@@ -206,6 +206,7 @@
   function renderTable() {
     if (!game) { goto('home'); return; }
     lanSync('game');
+    $('btn-menu').style.visibility = lan ? 'hidden' : '';
     if (lan && screen !== 'game') return;
     const g = game, n = g.players.length;
     const variant = g.ruleset === 'JOKER_REVOLUTION';
@@ -534,7 +535,7 @@
     if (blocked() || !selected.length || game.currentPlayerIndex() !== 0 || !game.canPlay(selected)) return;
     const cards = selected.slice();
     selected = [];
-    if (isGuest()) { window.PRNet.send(lan.link, { t: 'play', keys: cards.map((c) => c.key) }); renderTable(); return; }
+    if (isGuest()) { lan.net.send(lan.link, { t: 'play', keys: cards.map((c) => c.key) }); renderTable(); return; }
     applyPlay(0, cards);
   }
 
@@ -556,7 +557,7 @@
   function passTurn() {
     if (blocked() || game.currentPlayerIndex() !== 0 || !game.canPassCurrent()) return;
     selected = [];
-    if (isGuest()) { window.PRNet.send(lan.link, { t: 'pass' }); renderTable(); return; }
+    if (isGuest()) { lan.net.send(lan.link, { t: 'pass' }); renderTable(); return; }
     applyPass(0);
   }
 
@@ -681,7 +682,7 @@
     try { game.submitExchange(0, exchangeSel.slice()); } catch (e) { return; }
     const keys = exchangeSel.map((c) => c.key);
     exchangeSel = [];
-    if (isGuest()) { window.PRNet.send(lan.link, { t: 'exchange', keys }); $('btn-exchange').disabled = true; return; }
+    if (isGuest()) { lan.net.send(lan.link, { t: 'exchange', keys }); $('btn-exchange').disabled = true; return; }
     saveStore();
     if (game.isExchangePending()) renderExchange(); else startAfterExchange();
   }
@@ -815,7 +816,7 @@
   // Règles et réglages
   // ---------------------------------------------------------------------------------------------
   const RULES_JOKER = [
-    '4 à 6 joueurs. En solo, les sièges adverses sont des bots ; en Wi-Fi, chaque téléphone occupe un siège et les sièges sans invité sont des bots. Le dernier siège donne. Le premier pli est ouvert par le Trou du Cul de la manche précédente, ou à défaut par le détenteur de la Dame de Cœur.',
+    '4 à 6 joueurs. En solo, les sièges adverses sont des bots. Le dernier siège donne. Le premier pli est ouvert par le Trou du Cul de la manche précédente, ou à défaut par le détenteur de la Dame de Cœur.',
     '56 cartes : paquet standard plus exactement quatre jokers stables. Distribution horaire ; les cartes restantes vont aux premiers sièges.',
     'Ordre normal : 3…10, Valet, Dame, Roi, As, 2. En révolution, ordre inverse : 2, As, Roi, Dame, Valet, 10…3.',
     'Combinaisons : solo, paire, brelan ou carré de même rang effectif. Pour battre : même taille et rang égal ou supérieur selon l’ordre actif.',
@@ -830,7 +831,7 @@
     'Barème : Président +2, Vice-président +1, Citoyen 0, Vice-trou du Cul −1, Trou du Cul −2 (Citoyen / Citoyenne à 5 et 6 joueurs).'
   ];
   const RULES_CLASSIC = [
-    '4 à 6 joueurs. En solo, les sièges adverses sont des bots ; en Wi-Fi, chaque téléphone occupe un siège et les sièges sans invité sont des bots. Le dernier siège donne ; le premier, à sa gauche, entame.',
+    '4 à 6 joueurs. En solo, les sièges adverses sont des bots. Le dernier siège donne ; le premier, à sa gauche, entame.',
     '52 cartes sans joker, distribuées en sens horaire. Les cartes restantes vont aux premiers sièges dans cet ordre. Ordre : 2, As, Roi, Dame, Valet, 10…3.',
     'Combinaisons : solo, paire, brelan ou carré de même rang. Pas de suite ni de révolution.',
     'Pour battre : même nombre de cartes et rang strictement supérieur. L’égalité est interdite ; finir avec un 2 est permis.',
@@ -861,16 +862,14 @@
   // Confirmation
   // ---------------------------------------------------------------------------------------------
   let confirmCb = null;
-  function askConfirm(title, text, okLabel, cb) {
+  function askConfirm(title, text, okLabel, cb, solo) {
     $('confirm-title').textContent = title; $('confirm-text').textContent = text; $('confirm-ok').textContent = okLabel;
-    confirmCb = cb; show('confirm'); $('confirm-cancel').focus();
+    confirmCb = cb; $('confirm-cancel').classList.toggle('hidden', !!solo); show('confirm'); (solo ? $('confirm-ok') : $('confirm-cancel')).focus();
   }
   function closeConfirm() { hide('confirm'); confirmCb = null; }
 
   // ---------------------------------------------------------------------------------------------
-  // Multijoueur Wi-Fi : l'hôte fait autorité. Jusqu'à 5 invités, chacun sur son téléphone avec son
-  // propre lien WebRTC (code d'offre / code de réponse) et son siège (1 à 5). Chaque invité reçoit
-  // une vue tournée où il est le siège 0 ; les sièges sans invité sont tenus par des bots.
+  // Multijoueur Wi-Fi : l'hôte fait autorité ; l'invité (siège 1) reçoit une vue où il est le siège 0.
   // ---------------------------------------------------------------------------------------------
   const isGuest = () => !!lan && lan.role === 'guest';
   const slim = (r) => Object.assign({}, r, { playedCards: (r.playedCards || []).map((c) => c.key) });
@@ -889,22 +888,16 @@
     ['trickOwner', 'currentPlayer', 'revolutionSeat', 'squareChanceTurnSeat'].forEach((k) => { s[k] = rot(s[k]); });
     s.previousPlaces = turn(s.previousPlaces);
     s.received = keyed(s.received, (v, k) => (k === me ? v : []));
-    // L'invité voit le choix d'échange qu'il a déjà rendu (pour ne pas le redemander) ; ceux des autres restent privés.
-    s.choices = keyed(s.choices, (v, k) => (k === me ? v : []));
+    s.choices = keyed(s.choices, () => []);
     return s;
   }
 
   function lanSync(view) {
     if (!lan || lan.role !== 'host' || !lan.started || !game) return;
     const n = game.players.length;
-    (lan.slots || []).forEach((slot) => {
-      if (slot.state !== 'open' || !slot.link) return;
-      const me = slot.seat;
-      if (me < 1 || me >= n) return;
-      window.PRNet.send(slot.link, { t: 'state', view, s: viewFor(me), dealing, finishingRound, botThinking, status: gameStatus,
-        ev: lanEv && Object.assign({}, lanEv, { seat: (lanEv.seat - me + n) % n }),
-        last: lastPlayCards && { keys: lastPlayCards.map((c) => c.key), author: lastPlayAuthor } });
-    });
+    lan.guests.forEach((q) => lan.net.send(q.link, { t: 'state', view, s: viewFor(q.seat), dealing, finishingRound, botThinking, status: gameStatus,
+      ev: lanEv && Object.assign({}, lanEv, { seat: (lanEv.seat - q.seat + n) % n }),
+      last: lastPlayCards && { keys: lastPlayCards.map((c) => c.key), author: lastPlayAuthor } }));
   }
 
   function cardsFromKeys(seat, keys) {
@@ -940,248 +933,35 @@
     else goto(m.view);
   }
 
-  // --- Salon de l'hôte : un emplacement par invité (sièges 1 à 5) ------------------------------
-  const SLOT_STATE_LABELS = { preparing: 'Préparation…', offered: 'En attente de la réponse', connecting: 'Connexion en cours…', linked: 'Pseudo en attente…', open: 'Connecté', failed: 'Connexion impossible' };
-  const slotStateLabel = (slot) => SLOT_STATE_LABELS[slot.state] || 'Déconnecté';
-
-  function uniqueNameAgainst(base, used) {
-    let name = E.cleanPseudo(String(base || '')) || 'Invité';
-    if (used.indexOf(name) < 0) return name;
-    for (let k = 2; k < 100; k++) {
-      const suffix = ' ' + k;
-      const cand = name.slice(0, 16 - suffix.length) + suffix;
-      if (used.indexOf(cand) < 0) return cand;
-    }
-    return name;
+  function lobby() {
+    const names = lan.guests.filter((q) => q.name).map((q) => q.name);
+    if (!names.length) { hide('lan-start'); lanText('En attente des joueurs…'); return; }
+    lanText(names.join(', ') + (names.length > 1 ? ' ont' : ' a') + ' rejoint le salon (' + (names.length + 1) + '/6). Choisissez « Lancer la partie ».');
+    show('lan-start');
   }
 
-  function freeGuestSeats() {
-    const max = Math.max(0, Number(store.count) - 1);
-    const taken = {};
-    ((lan && lan.slots) || []).forEach((s) => { if (s.state !== 'closed') taken[s.seat] = true; });
-    const out = [];
-    for (let s = 1; s <= max; s++) if (!taken[s]) out.push(s);
-    return out;
-  }
-
-  function buildLanSpecs(connected) {
-    const base = new E.GameEngine(store.pseudo, Number(store.count), store.ruleset, store.level);
-    const specs = base.players.map((p) => ({ name: p.name, bot: true }));
-    specs[0] = { name: store.pseudo, bot: false };
-    const used = [specs[0].name];
-    connected.forEach((slot) => {
-      if (slot.seat < 1 || slot.seat >= specs.length) return;
-      const name = uniqueNameAgainst(slot.name, used);
-      specs[slot.seat] = { name, bot: false };
-      slot.name = name;
-      used.push(name);
-    });
-    for (let i = 1; i < specs.length; i++) if (specs[i].bot) {
-      let name = specs[i].name;
-      if (used.indexOf(name) >= 0) {
-        let k = 2, cand = 'Bot ' + (i + 1);
-        while (used.indexOf(cand) >= 0) cand = 'Bot ' + (i + 1) + ' ' + (k++);
-        name = cand;
-      }
-      specs[i].name = name; used.push(name);
-    }
-    return specs;
-  }
-
-  function renderLanHost() {
-    if (!lan || lan.role !== 'host') return;
-    const count = Number(store.count), maxGuests = Math.max(1, count - 1);
-    const slots = lan.slots || [];
-    const connected = slots.filter((s) => s.state === 'open' && s.name);
-    const free = freeGuestSeats();
-    const label = store.ruleset === 'JOKER_REVOLUTION' ? 'Joker & Révolution' : 'Classic';
-    let summary = 'Salon ' + label + ' à ' + count + ' joueurs : vous + jusqu’à ' + maxGuests + (maxGuests > 1 ? ' invités' : ' invité') + '. ' +
-      connected.length + (connected.length > 1 ? ' invités connectés' : ' invité connecté') + '.';
-    if (connected.length < maxGuests) summary += ' Les sièges sans invité seront tenus par des bots.';
-    $('lan-summary').textContent = summary;
-    const add = $('lan-add');
-    add.disabled = free.length === 0;
-    add.textContent = free.length ? 'Ajouter un invité (siège ' + free[0] + ')' : 'Tous les sièges sont pourvus';
-    const start = $('lan-start');
-    start.disabled = connected.length === 0;
-    if (!connected.length) start.textContent = 'Lancer la partie';
-    else {
-      const bots = maxGuests - connected.length;
-      start.textContent = 'Lancer la partie · ' + (1 + connected.length) + ' humains' + (bots > 0 ? ' + ' + bots + (bots > 1 ? ' bots' : ' bot') : '');
-    }
-  }
-
-  function updateSlot(slot) {
-    const d = slot.dom; if (!d) return;
-    d.title.textContent = 'Siège ' + slot.seat + (slot.name ? ' · ' + slot.name : '');
-    d.badge.textContent = slotStateLabel(slot);
-    d.badge.classList.toggle('ok', slot.state === 'open');
-    d.note.textContent = slot.note || '';
-    d.offer.classList.toggle('hidden', !(slot.state === 'preparing' || slot.state === 'offered'));
-    d.out.value = slot.code || '';
-    d.answer.classList.toggle('hidden', slot.state !== 'offered');
-    d.remove.textContent = (slot.state === 'open' || slot.state === 'linked' || slot.state === 'connecting') ? 'Retirer l’invité' : 'Retirer';
-  }
-
-  function buildSlotCard(slot) {
-    const card = el('div', 'lan-slot'); card.dataset.seat = String(slot.seat);
-    const head = el('div', 'lan-slot-head');
-    const title = el('span', 'lan-slot-title');
-    const badge = el('span', 'pill lan-slot-state');
-    head.appendChild(title); head.appendChild(badge);
-    const note = el('div', 'note lan-slot-note');
-    const offer = el('div', 'lan-slot-block');
-    offer.appendChild(el('label', 'group-label', '1. Envoyez ce code à l’invité'));
-    const out = el('textarea', 'lan-code'); out.rows = 3; out.readOnly = true;
-    out.setAttribute('autocapitalize', 'off'); out.setAttribute('autocorrect', 'off'); out.setAttribute('spellcheck', 'false');
-    offer.appendChild(out);
-    const row = el('div', 'row');
-    const copy = el('button', 'btn secondary small', 'Copier'); copy.type = 'button';
-    const share = el('button', 'btn secondary small', 'Partager'); share.type = 'button';
-    row.appendChild(copy); row.appendChild(share);
-    offer.appendChild(row);
-    const answer = el('div', 'lan-slot-block');
-    answer.appendChild(el('label', 'group-label', '2. Collez ici la réponse de l’invité'));
-    const inp = el('textarea', 'lan-code lan-in'); inp.rows = 3; inp.placeholder = 'PR1:…';
-    inp.setAttribute('autocapitalize', 'off'); inp.setAttribute('autocorrect', 'off'); inp.setAttribute('spellcheck', 'false');
-    answer.appendChild(inp);
-    const ok = el('button', 'btn primary small lan-ok', 'Valider la réponse'); ok.type = 'button';
-    answer.appendChild(ok);
-    const actions = el('div', 'row');
-    const remove = el('button', 'btn ghost small lan-ghost', 'Retirer'); remove.type = 'button';
-    actions.appendChild(remove);
-    card.appendChild(head); card.appendChild(note); card.appendChild(offer); card.appendChild(answer); card.appendChild(actions);
-    slot.dom = { card, title, badge, note, offer, out, answer, inp, ok, remove };
-    copy.addEventListener('click', () => {
-      out.select();
-      (navigator.clipboard ? navigator.clipboard.writeText(out.value) : Promise.reject())
-        .then(() => { slot.note = 'Code copié.'; updateSlot(slot); }, () => { slot.note = 'Sélectionnez le code et copiez-le à la main.'; updateSlot(slot); });
-    });
-    share.addEventListener('click', () => { if (navigator.share) navigator.share({ text: out.value }).catch(() => {}); else copy.click(); });
-    ok.addEventListener('click', () => submitSlotAnswer(slot, inp));
-    remove.addEventListener('click', () => removeSlot(slot, false));
-    return card;
-  }
-
-  async function addHostSlot() {
-    if (!lan || lan.role !== 'host' || lan.started) return;
-    const free = freeGuestSeats();
-    if (!free.length) { renderLanHost(); return; }
-    const seat = free[0];
-    const slot = { seat, state: 'preparing', name: '', code: '', note: 'Préparation de l’invitation…', link: null, timeout: null, dom: null };
-    lan.slots.push(slot);
-    $('lan-slots').appendChild(buildSlotCard(slot));
-    updateSlot(slot); renderLanHost();
-    const session = lan;
-    try {
-      const r = await window.PRNet.hostOffer((link) => onSlotOpen(slot), (m) => onSlotMessage(slot, m), $('lan-stun').checked);
-      if (lan !== session || slot.state === 'closed') { window.PRNet.close(r.link); return; }
-      slot.link = r.link; r.link.onClose = () => onSlotClose(slot);
-      slot.code = r.code; slot.state = 'offered';
-      slot.note = 'Envoyez le code à l’invité, puis collez sa réponse ci-dessous.';
-      updateSlot(slot); renderLanHost();
-    } catch (e) {
-      if (lan !== session || slot.state === 'closed') return;
-      slot.state = 'failed';
-      slot.note = 'Impossible de préparer l’invitation : ' + e.message;
-      updateSlot(slot); renderLanHost();
-    }
-  }
-
-  async function submitSlotAnswer(slot, input) {
-    if (!lan || lan.role !== 'host' || slot.state !== 'offered' || !slot.link) return;
-    const code = (input.value.match(/PR[01]:[A-Za-z0-9+/=\s]+/) || [''])[0];
-    if (!code) { slot.note = 'Aucun code trouvé. Copiez toute la réponse de l’invité, elle commence par PR.'; updateSlot(slot); return; }
-    const session = lan;
-    slot.state = 'connecting';
-    slot.note = 'Réponse acceptée. Connexion en cours avec l’invité…';
-    updateSlot(slot); renderLanHost();
-    try {
-      await window.PRNet.hostAccept(slot.link, code);
-      if (lan !== session || slot.state !== 'connecting') return;
-      clearTimeout(slot.timeout);
-      slot.timeout = setTimeout(() => {
-        if (lan !== session || (slot.state !== 'connecting' && slot.state !== 'linked')) return;
-        slot.state = 'failed';
-        slot.note = 'Pas de connexion. Vérifiez le même Wi-Fi (pas de réseau invité ni VPN), puis retirez cet invité et créez une nouvelle invitation.';
-        updateSlot(slot); renderLanHost();
-      }, 25000);
-    } catch (e) {
-      slot.state = 'offered';
-      slot.note = 'Réponse refusée : ' + e.message + ' Vérifiez que ce code correspond bien à l’invitation affichée.';
-      updateSlot(slot); renderLanHost();
-    }
-  }
-
-  function removeSlot(slot, silent) {
-    if (!lan || !lan.slots) return;
-    const wasConnected = slot.state === 'open' || slot.state === 'linked';
-    const name = slot.name;
-    clearTimeout(slot.timeout);
-    slot.state = 'closed';
-    if (slot.link) window.PRNet.close(slot.link);
-    if (slot.dom && slot.dom.card && slot.dom.card.parentNode) slot.dom.card.parentNode.removeChild(slot.dom.card);
-    lan.slots = lan.slots.filter((s) => s !== slot);
-    if (!lan.started) renderLanHost();
-    if (!silent) lanText(wasConnected && name ? name + ' a été retiré du salon.' : 'Invitation retirée.');
-  }
-
-  function onSlotOpen(slot) {
-    if (!lan || lan.role !== 'host' || slot.state === 'closed' || lan.started) { if (slot.link) window.PRNet.close(slot.link); return; }
-    clearTimeout(slot.timeout);
-    slot.link.onClose = () => onSlotClose(slot);
-    slot.state = 'linked';
-    slot.note = 'Lien établi. En attente du pseudo de l’invité…';
-    updateSlot(slot); renderLanHost();
-    keepAwake();
-  }
-
-  function onSlotClose(slot) {
-    if (!lan || lan.role !== 'host' || slot.state === 'closed') return;
-    clearTimeout(slot.timeout);
-    if (!lan.started) {
-      const label = slot.name || ('siège ' + slot.seat);
-      removeSlot(slot, true);
-      lanText('L’invité (' + label + ') s’est déconnecté avant le lancement. Vous pouvez ajouter un autre invité.');
+  function onLanMessage(msg, link) {
+    if (!lan || !msg) return;
+    if (isGuest()) {
+      if (msg.t === 'state') onGuestState(msg);
+      else if (msg.t === 'welcome') { clearInvite(); lanText('Connecté. En attente du lancement par l’hôte…'); }
+      else if (msg.t === 'refused') { leaveLan(); askConfirm('Salon fermé', 'La partie a commencé ou le salon est complet.', 'Compris', () => {}, true); }
       return;
     }
-    // En cours de partie : un bot prend la place de l'invité, rien ne reste figé.
-    const seat = slot.seat, name = slot.name || ('siège ' + seat);
-    slot.state = 'closed';
-    lan.slots = (lan.slots || []).filter((s) => s !== slot);
-    if (!game || seat < 1 || seat >= game.players.length || game.players[seat].bot) return;
-    game.players[seat].bot = true;
-    const need = game.exchangeCount(seat);
-    if (need) { try { game.submitExchange(seat, game.botExchangeChoice(seat, need)); } catch (e) { /* échange déjà résolu */ } }
-    askConfirm('Invité déconnecté', name + ' s’est déconnecté. Un bot prend sa place au siège ' + seat + '. La partie continue.', 'Continuer', () => {});
-    if (game.isExchangePending()) {
-      if (screen === 'exchange') renderExchange();
-    } else if (screen === 'exchange') {
-      startAfterExchange();
-    } else if (screen === 'result') {
-      renderResult();
-    } else {
-      runBotTurns();
-    }
-  }
-
-  function onSlotMessage(slot, msg) {
-    if (!lan || lan.role !== 'host' || slot.state === 'closed') return;
+    const q = lan.guests.find((x) => x.link === link) || (lan.net === window.PRNet ? lan.guests[0] : null);
+    if (!q) return;
     if (msg.t === 'hello') {
-      if (lan.started || slot.name) return;
-      clearTimeout(slot.timeout);
-      const used = [store.pseudo];
-      (lan.slots || []).forEach((s) => { if (s !== slot && s.name) used.push(s.name); });
-      slot.name = uniqueNameAgainst(msg.name, used);
-      slot.state = 'open';
-      slot.note = 'Connecté : ' + slot.name + ' joue au siège ' + slot.seat + '.';
-      updateSlot(slot); renderLanHost();
-      keepAwake();
+      const taken = [store.pseudo].concat(lan.guests.filter((x) => x !== q).map((x) => x.name));
+      const base = E.cleanPseudo(String(msg.name || '')) || 'Invité';
+      let name = base;
+      for (let i = 2; taken.indexOf(name) >= 0; i++) name = base.slice(0, 14) + ' ' + i;
+      q.name = name;
+      lan.net.send(link, { t: 'welcome', name });
+      if (!lan.started) lobby();
       return;
     }
     if (!lan.started || !game) return;
-    const seat = slot.seat;
-    if (seat < 1 || seat >= game.players.length || game.players[seat].bot) return;
+    const seat = q.seat;
     if (msg.t === 'exchange') {
       const need = game.exchangeCount(seat), cards = cardsFromKeys(seat, msg.keys);
       if (!need || cards.length !== need) return;
@@ -1198,41 +978,108 @@
   }
 
   function startLanGame() {
-    if (!lan || lan.role !== 'host' || lan.started) return;
-    const connected = (lan.slots || []).filter((s) => s.state === 'open' && s.name);
-    if (!connected.length) { lanText('Invitez au moins un joueur : créez une invitation et validez la réponse de l’invité.'); return; }
-    // Les invitations encore en attente sont abandonnées ; seuls les invités connectés entrent à table.
-    (lan.slots || []).slice().forEach((s) => { if (connected.indexOf(s) < 0) removeSlot(s, true); });
+    if (!lan || lan.started) return;
+    const humans = lan.guests.filter((q) => q.name);
+    if (!humans.length) return;
     clearTimers(); selected = []; exchangeSel = []; lastPlayCards = null; finishingRound = false; botThinking = false;
-    const specs = buildLanSpecs(connected);
+    const count = Math.max(Number(store.count), humans.length + 1);
+    const base = new E.GameEngine(store.pseudo, count, store.ruleset, store.level);
+    const specs = base.players.map((p) => ({ name: p.name, bot: p.bot }));
+    humans.forEach((q, i) => { q.seat = i + 1; specs[q.seat] = { name: q.name, bot: false }; });
+    lan.guests.filter((q) => !q.name).forEach((q) => lan.net.close(q.link));
+    lan.guests = humans;
+    specs.forEach((p, i) => { if (p.bot && specs.some((o) => !o.bot && o.name === p.name)) p.name = 'Bot ' + i; });
     game = E.GameEngine.forTable(specs, store.ruleset, store.level);
     roundRecordedKey = null; store.recordedKey = null; revFlashUntil = 0; revFlashSerial = -1;
     lan.started = true;
-    hide('lan-host-panel'); hide('lan-start');
-    lanText('Partie lancée avec ' + connected.length + (connected.length > 1 ? ' invités' : ' invité') + ' sur le Wi-Fi.');
     startAfterExchange();
   }
 
-  // --- Côté invité : un seul lien, son propre code de réponse ----------------------------------
-  function onGuestOpen(link) {
-    if (!lan || !isGuest()) { window.PRNet.close(link); return; }
+  function onLanOpen(link) {
+    if (!lan) return;
     clearTimeout(lan.timeout);
-    lan.link = link; link.onClose = onGuestClose;
-    window.PRNet.send(link, { t: 'hello', name: store.pseudo });
-    hide('lan-mine'); hide('lan-guest-in');
-    lanText('Connecté. En attente du lancement par l’hôte…');
+    link.onClose = onLanClose;
     keepAwake();
+    if (isGuest()) { lan.link = link; game = null; lan.net.send(link, { t: 'hello', name: store.pseudo }); hide('lan-exchange-codes'); hide('lan-join'); lanText('Connexion au salon…'); return; }
+    if (lan.started || lan.guests.length >= 5) { lan.net.send(link, { t: 'refused' }); return; }
+    lan.guests.push({ link, name: '', seat: 0 });
+    if (lan.net === window.PRNet) hide('lan-exchange-codes');
+    lobby();
   }
 
-  function onGuestMessage(msg) {
-    if (!lan || !isGuest()) return;
-    if (msg.t === 'state') onGuestState(msg);
+  function onLanClose(link) {
+    if (!lan) return;
+    if (isGuest()) { leaveLan(); askConfirm('Connexion perdue', 'La connexion avec l’hôte est coupée.', 'Compris', () => {}); return; }
+    const q = lan.guests.find((x) => x.link === link);
+    if (!q) return;
+    lan.guests.splice(lan.guests.indexOf(q), 1);
+    if (!lan.started) { lobby(); return; }
+    // Hôte en cours de partie : un bot prend la place, rien ne reste figé.
+    game.players[q.seat].bot = true;
+    const need = game.exchangeCount(q.seat);
+    if (need) game.submitExchange(q.seat, game.botExchangeChoice(q.seat, need));
+    askConfirm(q.name + ' s’est déconnecté', 'Un bot prend sa place. La partie continue.', 'Continuer', () => {});
+    if (screen === 'exchange') { if (game.isExchangePending()) renderExchange(); else startAfterExchange(); }
+    else if (screen === 'result') renderResult();
+    else runBotTurns();
   }
 
-  function onGuestClose() {
-    if (!lan || !isGuest()) return;
-    leaveLan();
-    askConfirm('Connexion perdue', 'La connexion avec l’hôte est coupée. Demandez une nouvelle invitation pour revenir dans le salon.', 'Compris', () => {});
+  // --- Salon en ligne : lien et QR code ---
+  const INVITE_KEY = 'president-royal-invite-v1';
+  function saveInvite(code) { try { localStorage.setItem(INVITE_KEY, code); } catch (e) { /* stockage indisponible */ } }
+  function clearInvite() { try { localStorage.removeItem(INVITE_KEY); } catch (e) { /* stockage indisponible */ } }
+  // Lien ?salon=CODE : le code est mémorisé pour survivre à un rechargement tant que l'invité n'a pas rejoint.
+  function pendingInvite() {
+    const raw = new URLSearchParams(location.search).get('salon');
+    if (raw !== null) {
+      const code = raw.trim().toUpperCase();
+      if (/^[A-Z0-9]{8}$/.test(code)) { saveInvite(code); history.replaceState(null, '', location.pathname); return code; }
+      history.replaceState(null, '', location.pathname);
+      return '!invalide';
+    }
+    try { const kept = localStorage.getItem(INVITE_KEY); if (kept && /^[A-Z0-9]{8}$/.test(kept)) return kept; } catch (e) { /* stockage indisponible */ }
+    return null;
+  }
+  function openInvite(code) {
+    if (code === '!invalide') {
+      openLan(); lanText('Lien d’invitation invalide. Demandez un nouveau lien à l’hôte.');
+      return;
+    }
+    showJoin(code);
+  }
+  async function hostOnline() {
+    lan = { role: 'host', net: window.PROnline, link: null, started: false, guests: [] };
+    const session = lan;
+    clearInvite();
+    hide('lan-choice'); lanText('Création du salon…');
+    window.PROnline.onError = (e, text) => { if (lan === session && lan.net === window.PROnline) lanText(text); };
+    try {
+      const code = await window.PROnline.host(onLanOpen, onLanMessage);
+      if (lan !== session) return;
+      const url = location.origin + location.pathname + '?salon=' + code;
+      const qr = window.qrcode(0, 'M'); qr.addData(url); qr.make();
+      $('lan-qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+      $('lan-url').value = url; show('lan-invite'); lobby();
+    } catch (e) { if (lan === session) { lanText(e.message); show('lan-choice'); hide('lan-invite'); } }
+  }
+
+  function showJoin(code) {
+    openLan(); hide('lan-choice'); show('lan-join');
+    saveInvite(code);
+    $('lan-name').value = store.pseudo;
+    lanText('Vous êtes invité à un salon. Choisissez votre pseudo.');
+    $('lan-join-ok').onclick = async () => {
+      store.pseudo = E.cleanPseudo($('lan-name').value) || store.pseudo;
+      $('pseudo').value = store.pseudo; saveStore();
+      lan = { role: 'guest', net: window.PROnline, link: null, started: false, guests: [] };
+      const session = lan;
+      window.PROnline.onError = (e, text) => { if (lan === session && lan.net === window.PROnline) lanText(text); };
+      lanText('Connexion au salon…');
+      $('lan-join-ok').disabled = true;
+      try { await window.PROnline.join(code, onLanOpen, onLanMessage); }
+      catch (e) { if (lan === session) lanText(e.message); }
+      finally { $('lan-join-ok').disabled = false; }
+    };
   }
 
   function keepAwake() {
@@ -1241,51 +1088,48 @@
 
   function leaveLan() {
     const old = lan; lan = null; lanEv = null;
-    if (old) {
-      clearTimeout(old.timeout);
-      (old.slots || []).forEach((s) => { clearTimeout(s.timeout); if (s.link) window.PRNet.close(s.link); });
-      if (old.link) window.PRNet.close(old.link);
-    }
+    if (old) { clearTimeout(old.timeout); old.guests.forEach((q) => old.net.close(q.link)); old.net.close(old.link); if (old.net === window.PROnline) window.PROnline.destroy(); }
+    clearInvite();
     clearTimers(); game = null; selected = []; exchangeSel = []; dealing = false; finishingRound = false; botThinking = false; lastPlayCards = null;
     goto('home');
   }
 
   function openLan() {
-    lanText('Tous les téléphones doivent être sur le même Wi-Fi, sans réseau invité ni VPN.');
-    show('lan-choice'); hide('lan-host-panel'); hide('lan-guest-panel'); hide('lan-start');
-    $('lan-slots').innerHTML = '';
+    lanText('Salon en ligne jusqu’à 6 joueurs, ou Wi-Fi sans Internet à 2 joueurs.');
+    show('lan-choice'); hide('lan-invite'); hide('lan-join'); hide('lan-exchange-codes'); hide('lan-start'); hide('lan-mine');
     $('lan-in').value = ''; $('lan-out').value = '';
     goto('lan');
   }
 
   async function chooseRole(role) {
-    lan = { role, link: null, started: false, slots: [] };
-    hide('lan-choice'); hide('lan-host-panel'); hide('lan-guest-panel'); hide('lan-start');
-    $('lan-in').value = ''; $('lan-out').value = '';
-    if (role === 'host') {
-      show('lan-host-panel'); show('lan-start');
-      renderLanHost();
-      lanText('Salon prêt. Ajoutez un invité : envoyez-lui le code, puis collez sa réponse.');
-      addHostSlot();
-      return;
-    }
-    show('lan-guest-panel'); show('lan-guest-in'); hide('lan-mine');
-    lanText('Collez l’invitation de l’hôte (son code PR…), puis Validez.');
+    lan = { role, net: window.PRNet, link: null, started: false, guests: [] };
+    const session = lan;
+    hide('lan-choice'); show('lan-exchange-codes');
+    $('lan-in-label').textContent = role === 'host' ? 'Collez ici la réponse de l’invité' : 'Collez ici l’invitation de l’hôte';
+    lanText('Wi-Fi sans Internet : les deux téléphones doivent être sur le même Wi-Fi.');
+    if (role === 'guest') return;
+    lanText('Wi-Fi sans Internet : préparation de l’invitation…');
+    try {
+      const r = await window.PRNet.hostOffer(onLanOpen, onLanMessage, $('lan-stun').checked);
+      if (lan !== session) { window.PRNet.close(r.link); return; }
+      lan.link = r.link; $('lan-out').value = r.code; show('lan-mine');
+      lanText('1. Envoyez ce code à l’invité. 2. Collez sa réponse, puis Valider.');
+    } catch (e) { lanText(e.message); }
   }
 
   async function submitCode() {
-    if (!lan || lan.role !== 'guest') return;
     const code = ($('lan-in').value.match(/PR[01]:[A-Za-z0-9+/=\s]+/) || [''])[0];
+    if (!lan) return;
     if (!code) { lanText('Aucun code trouvé. Copiez tout le message, il commence par PR.'); return; }
-    if (lan.link) { lanText('Votre réponse a déjà été créée. Utilisez « Retour » pour recommencer.'); return; }
     const session = lan;
+    const arm = () => { clearTimeout(session.timeout); session.timeout = setTimeout(() => { if (lan === session) lanText('Pas de connexion. Vérifiez le même Wi-Fi (pas de réseau invité ni VPN), puis Retour et recommencez.'); }, 25000); };
     try {
-      const r = await window.PRNet.guestJoin(code, (link) => onGuestOpen(link), (m) => onGuestMessage(m), $('lan-stun').checked);
+      if (lan.role === 'host') { await window.PRNet.hostAccept(lan.link, code); lanText('Connexion en cours…'); arm(); return; }
+      const r = await window.PRNet.guestJoin(code, onLanOpen, onLanMessage, $('lan-stun').checked);
       if (lan !== session) { window.PRNet.close(r.link); return; }
-      lan.link = r.link; r.link.onClose = onGuestClose;
-      $('lan-out').value = r.code; show('lan-mine'); hide('lan-guest-in');
-      lanText('Renvoyez ce code à l’hôte et gardez cette page ouverte. La connexion s’établit dès qu’il l’a validé.');
-    } catch (e) { lanText('Code refusé : ' + e.message); }
+      lan.link = r.link; $('lan-out').value = r.code; show('lan-mine');
+      lanText('Renvoyez ce code à l’hôte et gardez cette page ouverte.');
+    } catch (e) { lanText('Code incomplet ou incorrect. Recopiez le code en entier, puis Valider.'); }
   }
 
   function bindLan() {
@@ -1294,8 +1138,13 @@
     $('lan-host').addEventListener('click', () => chooseRole('host'));
     $('lan-guest').addEventListener('click', () => chooseRole('guest'));
     $('lan-ok').addEventListener('click', submitCode);
-    $('lan-add').addEventListener('click', addHostSlot);
     $('lan-start').addEventListener('click', startLanGame);
+    $('lan-online').addEventListener('click', hostOnline);
+    $('lan-send').addEventListener('click', () => {
+      const url = $('lan-url').value;
+      if (navigator.share) navigator.share({ title: 'Président Royal', url }).catch(() => {});
+      else { $('lan-url').select(); document.execCommand('copy'); lanText('Lien copié.'); }
+    });
     $('lan-copy').addEventListener('click', () => { const t = $('lan-out'); t.select(); (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(() => lanText('Code copié.'), () => lanText('Sélectionnez le code et copiez-le à la main.')); });
     $('lan-share').addEventListener('click', () => { if (navigator.share) navigator.share({ text: $('lan-out').value }).catch(() => {}); else $('lan-copy').click(); });
     document.addEventListener('visibilitychange', () => { if (lan && document.visibilityState === 'visible') keepAwake(); });
@@ -1350,8 +1199,9 @@
     buildStar();
     bind();
     bindLan();
-    $('btn-menu').addEventListener('click', () => { if (lan) goto('game'); });
     renderRules();
+    const invite = pendingInvite();
+    if (invite) { goto('lan'); openInvite(invite); return; }
     goto('home');
   }
 

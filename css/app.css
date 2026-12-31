@@ -264,14 +264,3 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
   .actions .btn{min-height:46px;font-size:13.5px}
   .revflash{height:54px}
 }
-/* ---------- Salon Wi-Fi : une carte par invité (jusqu'à 5 sièges) ---------- */
-.lan-slot{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(23,16,18,.86);border:1px solid rgba(217,181,107,.3)}
-.lan-slot-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.lan-slot-title{font-family:var(--serif);font-weight:600;font-size:15px;color:var(--or-clair);line-height:1.2}
-.lan-slot-state{flex:0 0 auto;margin-left:0}
-.lan-slot-state.ok{background:linear-gradient(180deg,var(--or-clair),var(--or));color:#1A0B0D;border-color:var(--or-clair)}
-.lan-slot-block{display:flex;flex-direction:column;gap:6px}
-.lan-slot-note{font-size:12px}
-.lan-slot-note:empty{display:none}
-.lan-code{width:100%;box-sizing:border-box;font:inherit;font-size:15px;line-height:1.3;border-radius:12px;padding:10px;background:#100b0c;color:#f4ead8;border:1px solid rgba(217,181,107,.4);resize:none;word-break:break-all}
-.lan-code:focus-visible{outline:2px solid var(--or-clair);outline-offset:2px}
