@@ -36,20 +36,22 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 
 /* ---------- Moulures dorées aux quatre coins (reflet discret périodique) ---------- */
 .corners{position:absolute;inset:0;pointer-events:none;z-index:5}
-.corner{position:absolute;width:46px;height:46px;opacity:.9}
-.corner::before,.corner::after{content:"";position:absolute;background:linear-gradient(90deg,var(--or),var(--or-clair),var(--or));opacity:.72;border-radius:2px}
-.corner::before{width:100%;height:1.5px;top:0}
-.corner::after{width:1.5px;height:100%;left:0}
-.corner.tl{top:calc(var(--sa-t) + 6px);left:calc(var(--sa-l) + 6px)}
-.corner.tr{top:calc(var(--sa-t) + 6px);right:calc(var(--sa-r) + 6px);transform:scaleX(-1)}
-.corner.bl{bottom:calc(var(--sa-b) + 6px);left:calc(var(--sa-l) + 6px);transform:scaleY(-1)}
-.corner.br{bottom:calc(var(--sa-b) + 6px);right:calc(var(--sa-r) + 6px);transform:scale(-1,-1)}
-.corner::after,.corner::before{background:linear-gradient(90deg,var(--or-sombre),var(--or) 40%,var(--or-clair) 50%,var(--or) 60%,var(--or-sombre))}
-.corner::after{background:linear-gradient(180deg,var(--or-sombre),var(--or) 40%,var(--or-clair) 50%,var(--or) 60%,var(--or-sombre))}
+/* Portée limitée aux moulures de l'écran (.corners .corner) : les symboles de coin des cartes (.cardface .corner)
+   ne doivent pas hériter de cette boîte de 46 × 46 px ni des pseudo-éléments dorés. */
+.corners .corner{position:absolute;width:46px;height:46px;opacity:.9}
+.corners .corner::before,.corners .corner::after{content:"";position:absolute;background:linear-gradient(90deg,var(--or),var(--or-clair),var(--or));opacity:.72;border-radius:2px}
+.corners .corner::before{width:100%;height:1.5px;top:0}
+.corners .corner::after{width:1.5px;height:100%;left:0}
+.corners .corner.tl{top:calc(var(--sa-t) + 6px);left:calc(var(--sa-l) + 6px)}
+.corners .corner.tr{top:calc(var(--sa-t) + 6px);right:calc(var(--sa-r) + 6px);transform:scaleX(-1)}
+.corners .corner.bl{bottom:calc(var(--sa-b) + 6px);left:calc(var(--sa-l) + 6px);transform:scaleY(-1)}
+.corners .corner.br{bottom:calc(var(--sa-b) + 6px);right:calc(var(--sa-r) + 6px);transform:scale(-1,-1)}
+.corners .corner::after,.corners .corner::before{background:linear-gradient(90deg,var(--or-sombre),var(--or) 40%,var(--or-clair) 50%,var(--or) 60%,var(--or-sombre))}
+.corners .corner::after{background:linear-gradient(180deg,var(--or-sombre),var(--or) 40%,var(--or-clair) 50%,var(--or) 60%,var(--or-sombre))}
 /* Reflet : une bande claire parcourt la moulure toutes les 1,25 s (période de GoldenCorners). */
-.corner i{position:absolute;inset:0;overflow:hidden;display:block}
-.corner i::before{content:"";position:absolute;top:0;left:-40%;width:40%;height:1.5px;background:linear-gradient(90deg,transparent,rgba(255,246,220,.95),transparent);animation:gleam 1.25s linear infinite}
-.corner i::after{content:"";position:absolute;left:0;top:-40%;width:1.5px;height:40%;background:linear-gradient(180deg,transparent,rgba(255,246,220,.95),transparent);animation:gleamV 1.25s linear infinite}
+.corners .corner i{position:absolute;inset:0;overflow:hidden;display:block}
+.corners .corner i::before{content:"";position:absolute;top:0;left:-40%;width:40%;height:1.5px;background:linear-gradient(90deg,transparent,rgba(255,246,220,.95),transparent);animation:gleam 1.25s linear infinite}
+.corners .corner i::after{content:"";position:absolute;left:0;top:-40%;width:1.5px;height:40%;background:linear-gradient(180deg,transparent,rgba(255,246,220,.95),transparent);animation:gleamV 1.25s linear infinite}
 @keyframes gleam{0%{left:-45%}100%{left:110%}}
 @keyframes gleamV{0%{top:-45%}100%{top:110%}}
 
@@ -97,7 +99,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .rank-row.first{background:linear-gradient(180deg,#561621,#240A0F);border-color:rgba(217,181,107,.6)}
 .rank-pos{width:34px;text-align:center;font-family:var(--serif);font-weight:700;font-size:18px;color:var(--or)}
 .rank-pts{text-align:right;font-family:var(--serif);font-weight:700;font-size:18px;color:var(--or-clair);line-height:1}
-.rank-pts small{display:block;font-family:var(--sans);font-size:9px;letter-spacing:.1em;color:#D8C8B9;margin-top:2px}
+.rank-pts small{display:block;font-family:var(--sans);font-size:10px;letter-spacing:.08em;color:#D8C8B9;margin-top:2px}
 .pill{display:inline-block;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;background:rgba(217,181,107,.16);color:var(--or-clair);border:1px solid rgba(217,181,107,.4);margin-left:6px}
 
 /* ---------- Écran de jeu : table ---------- */
@@ -124,49 +126,46 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .seat{position:absolute;transform:translate(-50%,-50%);z-index:4;border-radius:12px;padding:5px 8px 6px;min-width:84px;
   background:linear-gradient(180deg,rgba(34,21,24,.96),rgba(15,10,11,.96));border:1px solid rgba(217,181,107,.42);
   box-shadow:0 4px 12px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.05);text-align:center;transition:box-shadow .2s,border-color .2s,background .2s}
-.seat .role{font-size:9px;letter-spacing:.06em;color:var(--or);font-weight:700;text-transform:uppercase;white-space:nowrap;line-height:1.2;min-height:11px}
+.seat .role{font-size:11px;letter-spacing:.02em;color:var(--or);font-weight:700;text-transform:uppercase;white-space:normal;line-height:1.2;min-height:13px;max-width:7.6em}
 .seat .name{font-weight:700;font-size:13px;color:var(--ivoire);white-space:nowrap;line-height:1.22}
-.seat .count{font-size:9.5px;font-weight:600;color:var(--texte2);line-height:1.25;white-space:nowrap}
+.seat .count{font-size:10px;font-weight:600;color:var(--texte2);line-height:1.25;white-space:nowrap}
 .seat .count.out{color:var(--or-clair);font-weight:700;letter-spacing:.1em;text-transform:uppercase}
 .seat .meta{display:flex;align-items:center;justify-content:center;gap:5px;margin-top:1px;min-height:14px}
-.seat .rank{font-size:9px;font-weight:700;color:var(--or);letter-spacing:.06em;white-space:nowrap}
+.seat .rank{font-size:10px;font-weight:700;color:var(--or);letter-spacing:.06em;white-space:nowrap}
 .seat .score{display:inline-grid;place-items:center;min-width:22px;height:17px;padding:0 5px;border-radius:7px;background:rgba(217,181,107,.14);border:1px solid rgba(217,181,107,.42);font-size:10px;font-weight:800;color:var(--or-clair);line-height:1}
-.seat .passed{position:absolute;left:50%;top:-8px;transform:translateX(-50%);font-size:8.5px;font-weight:800;letter-spacing:.1em;padding:1px 6px;border-radius:999px;background:#1B080C;border:1px solid rgba(217,181,107,.45);color:var(--texte2)}
+.seat .passed{position:absolute;left:50%;top:-9px;transform:translateX(-50%);font-size:10px;font-weight:800;letter-spacing:.08em;line-height:1.2;padding:1px 6px;border-radius:999px;background:#1B080C;border:1px solid rgba(217,181,107,.45);color:var(--texte2);white-space:nowrap}
 .seat.active{border-color:var(--or-clair);background:linear-gradient(180deg,rgba(86,24,36,.97),rgba(30,12,16,.97));box-shadow:0 0 0 1px rgba(242,215,151,.5),0 0 18px rgba(217,181,107,.38),0 4px 12px rgba(0,0,0,.5)}
 .seat.self{border-color:rgba(217,181,107,.7);padding:5px 8px 6px;min-width:112px}
 .seat.self .role{color:var(--or-clair)}
-.seat .you{position:absolute;left:50%;top:-10px;transform:translateX(-50%);font-size:9px;font-weight:800;letter-spacing:.12em;color:#1A0B0D;background:linear-gradient(180deg,var(--or-clair),var(--or));border-radius:999px;padding:2px 9px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.5);display:none}
+.seat .you{position:absolute;left:50%;top:-11px;transform:translateX(-50%);font-size:10px;font-weight:800;letter-spacing:.1em;line-height:1.2;color:#1A0B0D;background:linear-gradient(180deg,var(--or-clair),var(--or));border-radius:999px;padding:2px 9px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.5);display:none}
 .seat.self.active .you{display:block}
 .seat.self .selfline{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .seat.self .who{min-width:0;text-align:left;flex:1 1 auto}
-/* Largeurs par position (calculées sur les libellés les plus longs : « VICE-TROU DU CUL » à 8,5–9 px, noms de bots à 12–13 px) */
+/* Largeurs par position (noms de bots à 12–13 px ; rôles à 11 px, les plus longs passant sur deux lignes
+   grâce à max-width:7.6em pour ne pas élargir les sièges ni rétrécir le pli central) */
 .seat.side .name{font-size:12px}
-.seat.side .role{font-size:8.5px;letter-spacing:.04em}
-.seat.upper .role{font-size:8.5px;letter-spacing:.05em}
 .seat.self .name{font-size:12.5px}
-.seat.self .role{font-size:8.5px;letter-spacing:.05em}
 /* Plateau bas (petits écrans) : cartouches resserrés pour laisser le centre respirer. */
-.seats.compact .seat{padding:4px 7px 5px;border-radius:11px}
-.seats.compact .seat .name{font-size:11.5px}
+.seats.compact .seat{padding:3px 4px 4px;border-radius:11px}
+.seats.compact .seat .name{font-size:11.5px;line-height:1.15}
 .seats.compact .seat.side .name,.seats.compact .seat.upper .name{font-size:11.5px}
-.seats.compact .seat .count{font-size:9px}
-.seats.compact .seat .role{font-size:8px;letter-spacing:.03em}
-.seats.compact .seat.self{padding:4px 7px 5px;min-width:104px}
-/* Très petits plateaux : on resserre encore rôles et pastille de score pour que les sièges latéraux
-   ne mordent pas sur le siège local (6 joueurs à 320 px : « VICE-TROU DU CUL » + « VICE-PRÉSIDENT »). */
-.seats.compact .seat .role{font-size:7.5px;letter-spacing:.02em}
-.seats.compact .seat .score{min-width:18px;height:16px;padding:0 4px;font-size:9.5px}
-.seats.compact .seat .meta{gap:4px}
+.seats.compact .seat .count{font-size:10px;line-height:1.1}
+/* Rôles compacts : 10 px (au lieu de 7,5 px), sans interlettrage ; les libellés plus larges que 7,6em
+   (« VICE-TROU DU CUL », « VICE-PRÉSIDENT ») se replient sur deux lignes au lieu d'élargir le siège. */
+.seats.compact .seat .role{font-size:10px;letter-spacing:0;min-height:12px;line-height:1.1}
+.seats.compact .seat.self{padding:3px 4px 4px;min-width:100px}
+.seats.compact .seat .score{min-width:20px;height:16px;padding:0 4px;font-size:10px}
+.seats.compact .seat .meta{gap:4px;margin-top:0}
 .seats.compact .seat.self .selfline{gap:4px}
 .board.compact .center .caption{font-size:10px;white-space:normal;line-height:1.15}
-.board.compact .center .meta{font-size:9.5px;white-space:normal;line-height:1.15}
-.board.compact .center .empty{font-size:9.5px;padding:5px 9px}
+.board.compact .center .meta{font-size:10px;white-space:normal;line-height:1.15}
+.board.compact .center .empty{font-size:10px;padding:5px 9px}
 
 /* Centre : pli (combinaison complète jusqu'à 4 cartes), légende, dernier jeu */
-.center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none;text-align:center;width:62%;max-width:100%}
+.center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;display:flex;flex-direction:column;align-items:center;gap:3px;pointer-events:none;text-align:center;width:62%;max-width:100%}
 .center .caption{font-size:11px;font-weight:700;color:var(--or-clair);letter-spacing:.04em;text-shadow:0 1px 2px rgba(0,0,0,.9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .center .caption.think{color:var(--ivoire)}
-.center .caption.you{color:#1A0B0D;background:linear-gradient(180deg,var(--or-clair),var(--or));border-radius:999px;padding:3px 12px;box-shadow:0 2px 8px rgba(0,0,0,.5);letter-spacing:.04em}
+.center .caption.you{color:#1A0B0D;background:linear-gradient(180deg,var(--or-clair),var(--or));border-radius:999px;padding:2px 10px;box-shadow:0 2px 8px rgba(0,0,0,.5);letter-spacing:.04em}
 .trick{display:flex;align-items:center;justify-content:center;gap:0;min-height:52px}
 .trick .tcard{margin:0 2px;flex:0 0 auto}
 .trick.multi .tcard{margin:0 -3px}
@@ -180,12 +179,12 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .cardface.red{color:var(--rouge-carte)}
 .cardface .r{font-size:1.42em;letter-spacing:0}
 .cardface .s{font-size:1.05em;margin-top:.05em;font-family:'Manrope',sans-serif;font-weight:800}
-.cardface .jk{font-family:var(--sans);font-weight:800;font-size:.52em;letter-spacing:.08em}
+.cardface .jk{font-family:var(--sans);font-weight:800;font-size:max(.52em,10px);letter-spacing:.08em}
 .cardface .jk-s{font-size:1.15em;margin-top:.05em;font-family:'Manrope',sans-serif;font-weight:800}
 .cardface.joker{background:linear-gradient(180deg,#FBF6EC 0%,#F1E6D2 60%,#E4D3B8 100%)}
 .cardface.joker.red .jk-s{color:var(--rouge-carte)}
 .cardface.joker.black .jk-s{color:#1C191B}
-.cardface .corner{position:absolute;font-size:.5em;font-family:'Manrope',sans-serif;font-weight:800;top:2px;left:3px;opacity:.8}
+.cardface .corner{position:absolute;font-size:max(.5em,10px);line-height:1;font-family:'Manrope',sans-serif;font-weight:800;top:2px;left:3px;opacity:.8}
 .cardface .corner.br{top:auto;left:auto;bottom:2px;right:3px;transform:rotate(180deg)}
 
 /* Main du joueur */
@@ -194,7 +193,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .statusline .dot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:var(--or-clair);box-shadow:0 0 7px rgba(242,215,151,.8)}
 .statusline .txt{font-size:11.5px;font-weight:600;color:var(--ivoire);line-height:1.3;flex:1 1 auto;min-width:0}
 .handlabel{display:flex;align-items:center;justify-content:space-between;padding:0 4px;font-size:10px;letter-spacing:.12em;font-weight:700;color:var(--or);text-transform:uppercase}
-.hand{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:5px 4px;min-height:60px}
+.hand{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:10px 4px;min-height:60px}
 .hand .cardbtn{position:relative;flex:0 0 auto;border-radius:8px;padding:0;transition:transform .12s;background:transparent}
 .hand .cardbtn .cardface{width:100%;height:100%}
 .hand .cardbtn.sel{transform:translateY(-6px)}
@@ -211,7 +210,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 /* Bandeau Révolution : encadré doré toujours visible pendant la révolution */
 .revbox{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:7;pointer-events:none;text-align:center}
 .revbox .frame{display:inline-block;padding:6px 16px 5px;border-radius:10px;border:1.5px solid var(--or-clair);background:linear-gradient(180deg,rgba(43,11,18,.94),rgba(17,6,9,.94));box-shadow:0 0 0 1px rgba(0,0,0,.6),0 0 18px rgba(217,181,107,.35),inset 0 0 12px rgba(0,0,0,.5);font-family:var(--serif);font-weight:700;letter-spacing:.16em;font-size:15px;color:var(--or-clair);text-shadow:0 1px 0 rgba(0,0,0,.7)}
-.revbox .sub{font-size:9px;letter-spacing:.14em;font-weight:800;color:var(--or);margin-top:3px;text-transform:uppercase}
+.revbox .sub{font-size:10px;letter-spacing:.1em;font-weight:800;color:var(--or);margin-top:3px;text-transform:uppercase}
 /* Pendant le flash de 3 s : l'encadré doré passe au-dessus du bandeau, la légende centrale s'efface (le bandeau porte le message). */
 .board.flashing .revbox{top:calc(50% - 78px)}
 .board.flashing .center .caption{visibility:hidden}
@@ -233,7 +232,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .dealing .box{padding:12px 18px;border-radius:12px;border:1px solid rgba(217,181,107,.45);background:rgba(16,11,12,.85);color:var(--or-clair);font-weight:700;font-size:13px;letter-spacing:.04em}
 
 /* Mouvement réduit : pas de défilement, pas de reflet, pas de transitions */
-.reduce-motion .corner i{display:none}
+.reduce-motion .corners .corner i{display:none}
 .reduce-motion .revflash .track{animation:none;padding-left:0}
 .reduce-motion .hand .cardbtn,.reduce-motion .seat{transition:none}
 
@@ -246,7 +245,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .received-row{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}
 .received-row .cardface{width:44px;height:62px;font-size:19px;box-shadow:0 0 0 2px var(--or-clair),0 0 12px rgba(242,215,151,.55),0 3px 6px rgba(0,0,0,.5)}
 .exch-hand .cardbtn.recv .cardface{box-shadow:0 0 0 2px var(--or-clair),0 0 10px rgba(242,215,151,.55),0 2px 5px rgba(0,0,0,.5)}
-.recv-flag{position:absolute;left:50%;top:-8px;transform:translateX(-50%);font-size:8px;font-weight:800;letter-spacing:.08em;color:#1A0B0D;background:linear-gradient(180deg,var(--or-clair),var(--or));border-radius:999px;padding:1px 5px;white-space:nowrap;display:none}
+.recv-flag{position:absolute;left:50%;top:-5px;transform:translateX(-50%);font-size:10px;font-weight:800;letter-spacing:.06em;line-height:1;color:#1A0B0D;background:linear-gradient(180deg,var(--or-clair),var(--or));border-radius:999px;padding:1px 6px;white-space:nowrap;display:none;box-shadow:0 1px 4px rgba(0,0,0,.55)}
 .hand .cardbtn.recv .recv-flag{display:block}
 .hand .cardbtn.recv::after{display:none}
 
@@ -254,6 +253,15 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
   .topbar .title{font-size:12.5px}
   .chip{font-size:10px;padding:4px 8px;gap:5px}
   .revflash .track span{font-size:20px}
+}
+/* Écrans très étroits (320 px) : l'écran de résultat laisse la place au pseudo complet (16 à 18 caractères)
+   en repliant « total +2 sur 1 manche » sur deux lignes plutôt qu'en tronquant le nom. */
+@media (max-width:340px){
+  .res-row{gap:8px;padding:10px 10px}
+  .res-pos{width:28px}
+  .res-name{font-size:14px}
+  .res-score{max-width:78px}
+  .res-total{white-space:normal;line-height:1.2}
 }
 /* En-tête étroit : la marque s'efface pour laisser la manche entière (« Manche 6 · Joker & Révolution »). */
 @media (max-width:440px){

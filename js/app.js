@@ -272,6 +272,10 @@
     renderCenter();
     renderHand();
     renderStatus();
+    // La main et la ligne de statut sont remplies après le premier calcul : si la hauteur du plateau a changé
+    // (main sur deux rangées, statut sur deux lignes), on replace sièges et pli pour que le siège local reste
+    // dans le plateau et ne morde pas la ligne de statut.
+    if (geo && Math.abs($('board').clientHeight - geo.H) > 0.5) { layoutBoard(); renderSeats(); renderCenter(); }
     // Révolution : encadré doré visible tant que la révolution est active ; flash 3 s au déclenchement.
     const revActive = variant && g.isRevolution();
     if (revActive) show('revbox'); else hide('revbox');
@@ -579,7 +583,9 @@
     const cx = W / 2, cy = H / 2;
     // Sièges : centre sur une ellipse à angle régulier (360° / n depuis le bas, sens horaire : bas → gauche → haut → droite).
     // Les demi-axes sont les plus grands qui gardent chaque cartouche entièrement dans le plateau (même principe que GameBoardView).
-    const compact = H < 380 || W < 340;
+    // Mode compact stable pendant toute la manche : il ne dépend plus de la hauteur du plateau, qui change
+    // quand la main passe de deux rangées à une seule (les rôles et compteurs changeaient de taille en cours de manche).
+    const compact = W < 390 || window.innerHeight < 700;
     const seatsEl = $('seats');
     seatsEl.innerHTML = '';
     seatsEl.classList.toggle('compact', compact);
@@ -598,9 +604,12 @@
         who.appendChild(el('div', 'role', ''));
         who.appendChild(el('div', 'name', p.name));
         line.appendChild(who);
-        const score = el('span', 'score', '0'); line.appendChild(score);
+        const score = el('span', 'score', '0');
+        // En plateau compact, le score rejoint le compteur sous le nom (comme les autres sièges) : le siège local
+        // garde la largeur du pseudo et laisse la place aux rôles des sièges voisins.
+        if (!compact) line.appendChild(score);
         node.appendChild(line);
-        const meta = el('div', 'meta'); meta.appendChild(el('span', 'count', '')); node.appendChild(meta);
+        const meta = el('div', 'meta'); meta.appendChild(el('span', 'count', '')); if (compact) meta.appendChild(score); node.appendChild(meta);
       } else {
         node.appendChild(el('div', 'role', ''));
         node.appendChild(el('div', 'name', p.name));
@@ -659,7 +668,6 @@
     const handW = Math.min(hw, 7 * 48 + 6 * 4);
     const cw = Math.max(38, Math.min(50, Math.floor((handW - 6 * 4) / 7)));
     geo.handCardW = cw; geo.handCardH = Math.round(cw * 1.42);
-    geo.handFont = Math.round(cw * 0.36);
   }
 
   function renderSeats() {
@@ -725,11 +733,27 @@
     const corridor = centerCorridor(boardW, boardH, n);
     const centerEl = $('center');
     centerEl.style.width = Math.max(92, Math.min(Math.round(boardW * 0.8), corridor - 8)) + 'px';
+    meta.textContent = metaText;
+    if (metaText) meta.classList.remove('hidden'); else meta.classList.add('hidden');
+    // Le centre est centré sur la bande libre entre le siège du haut et le siège local (et non sur le plateau) :
+    // il reste à égale distance des deux même quand leurs hauteurs diffèrent, et le pli ne mord pas sur eux.
+    let maxTrickH = 0;
+    const seatTopNode = document.querySelector('.seat[data-seat="' + (Math.round(n / 2) % n) + '"]');
+    const seatSelfNode = document.querySelector('.seat[data-seat="0"]');
+    if (geo && geo.n === n && seatTopNode && seatSelfNode) {
+      const freeTop = geo.cy - geo.ry + seatTopNode.offsetHeight / 2;
+      const freeBottom = geo.cy + geo.ry - seatSelfNode.offsetHeight / 2;
+      centerEl.style.top = ((freeTop + freeBottom) / 2) + 'px';
+      maxTrickH = (freeBottom - freeTop) - caption.offsetHeight - meta.offsetHeight - 8; // 2 gouttières de 3 px + 2 px de marge
+    } else {
+      centerEl.style.top = (boardH / 2) + 'px';
+    }
     if (cards.length) {
       const k = cards.length;
       const avail = Math.max(80, corridor - 8);
       const overlap = k >= 3 ? 6 : 0; // recouvrement léger à partir de 3 cartes (marge négative de part et d'autre)
       let cw = Math.min(58, Math.floor((avail + (k - 1) * overlap) / k));
+      if (maxTrickH > 0) cw = Math.min(cw, Math.floor(maxTrickH * 0.70));
       cw = Math.max(26, cw);
       const ch = Math.round(cw / 0.70);
       trick.classList.toggle('multi', k >= 3);
@@ -748,8 +772,6 @@
       empty.classList.toggle('hidden', !(!dealing && !finishingRound && !g.isComplete()));
       if (dealing || finishingRound) empty.classList.add('hidden');
     }
-    meta.textContent = metaText;
-    if (metaText) meta.classList.remove('hidden'); else meta.classList.add('hidden');
     // L'encadré Révolution reste au-dessus du pli quand le flash est passé.
     const revbox = $('revbox');
     const flashingNow = $('board').classList.contains('flashing');
@@ -805,7 +827,7 @@
         btn.dataset.key = card.key;
         btn.setAttribute('aria-pressed', validKeys[card.key] ? 'true' : 'false');
         btn.setAttribute('aria-label', card.spokenName() + (received.indexOf(card.key) >= 0 ? ', carte reçue à l’échange' : '') + (eligible ? ', ferme le carré hors tour' : ''));
-        const face = cardFace(card, w, h); face.style.fontSize = (geo && geo.handFont) || 16;
+        const face = cardFace(card, w, h);
         btn.appendChild(face);
         btn.appendChild(el('span', 'tick', '✓'));
         btn.appendChild(el('span', 'recv-flag', 'REÇUE'));
@@ -1084,7 +1106,7 @@
       btn.style.width = '48px'; btn.style.height = '68px';
       btn.setAttribute('aria-pressed', selKeys[card.key] ? 'true' : 'false');
       btn.setAttribute('aria-label', card.spokenName() + (isRecv ? ', carte reçue de ' + donorName : ''));
-      const face = cardFace(card, 48, 68); face.style.fontSize = 17;
+      const face = cardFace(card, 48, 68);
       btn.appendChild(face);
       btn.appendChild(el('span', 'tick', '✓'));
       btn.appendChild(el('span', 'recv-flag', 'REÇUE'));
@@ -1579,7 +1601,7 @@
   function openLan() {
     lanText('Salon en ligne jusqu’à 6 joueurs, ou Wi-Fi sans Internet à 2 joueurs.');
     show('lan-choice'); hide('lan-invite'); hide('lan-join'); hide('lan-exchange-codes'); hide('lan-start'); hide('lan-mine');
-    $('lan-in').value = ''; $('lan-out').value = '';
+    $('lan-in').value = ''; setLanCode('');
     goto('lan');
   }
 
@@ -1594,7 +1616,7 @@
     try {
       const r = await window.PRNet.hostOffer(onLanOpen, onLanMessage, $('lan-stun').checked);
       if (lan !== session) { window.PRNet.close(r.link); return; }
-      lan.link = r.link; $('lan-out').value = r.code; show('lan-mine');
+      lan.link = r.link; show('lan-mine'); setLanCode(r.code);
       lanText('1. Envoyez ce code à l’invité. 2. Collez sa réponse, puis Valider.');
     } catch (e) { lanText(e.message); }
   }
@@ -1609,9 +1631,19 @@
       if (lan.role === 'host') { await window.PRNet.hostAccept(lan.link, code); lanText('Connexion en cours…'); arm(); return; }
       const r = await window.PRNet.guestJoin(code, onLanOpen, onLanMessage, $('lan-stun').checked);
       if (lan !== session) { window.PRNet.close(r.link); return; }
-      lan.link = r.link; $('lan-out').value = r.code; show('lan-mine');
+      lan.link = r.link; show('lan-mine'); setLanCode(r.code);
       lanText('Renvoyez ce code à l’hôte et gardez cette page ouverte.');
     } catch (e) { lanText('Code incomplet ou incorrect. Recopiez le code en entier, puis Valider.'); }
+  }
+
+  /** Code d'appairage affiché en entier : la zone prend la hauteur de son contenu (aucun défilement interne,
+   *  aucune ligne coupée). Le texte du code reste inchangé ; le récepteur retire les espaces et retours à la ligne. */
+  function setLanCode(code) {
+    const t = $('lan-out');
+    t.value = code || '';
+    if (!t.value) { t.style.height = ''; return; }
+    t.style.height = 'auto';
+    t.style.height = Math.ceil(t.scrollHeight + 2) + 'px';
   }
 
   function bindLan() {
@@ -1630,6 +1662,8 @@
     $('lan-copy').addEventListener('click', () => { const t = $('lan-out'); t.select(); (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(() => lanText('Code copié.'), () => lanText('Sélectionnez le code et copiez-le à la main.')); });
     $('lan-share').addEventListener('click', () => { if (navigator.share) navigator.share({ text: $('lan-out').value }).catch(() => {}); else $('lan-copy').click(); });
     document.addEventListener('visibilitychange', () => { if (lan && document.visibilityState === 'visible') keepAwake(); });
+    // Rotation ou redimensionnement : le code affiché est remis à la hauteur de son contenu.
+    window.addEventListener('resize', () => { if ($('lan-out').value && !$('lan-mine').classList.contains('hidden')) setLanCode($('lan-out').value); });
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
